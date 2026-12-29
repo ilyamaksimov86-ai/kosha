@@ -1,3 +1,5 @@
+import { renderKit, bindKit } from './kit.js';
+import { EXERCISES, TOPICS, favorites, practiceStats, similarFears, suggestedPractice, topicStats } from './insights.js';
 import {
   BODY_PARTS,
   BUTTERFLY_TASKS,
@@ -53,6 +55,7 @@ const state = {
   koshaMoodTemp: '',
   onboardingStep: 0,
   settingsFrom: 'home',
+  kitFrom: 'home',
   storageError: false,
   syncDraft: null,
 
@@ -62,6 +65,7 @@ const state = {
     text: '',
     probability: 75,
     horizon: 'two_days',
+    topic: '',
     planIfWorst: '',
     savedId: '',
   },
@@ -69,6 +73,8 @@ const state = {
   waveDraft: {
     step: 1,
     bodyParts: [],
+    exercises: [],
+    quick: false,
     practice: 'breath', // breath | grid | stone
     breathMode: 'sigh', // sigh | calm446
     breathActive: false,
@@ -186,7 +192,7 @@ async function performPullAndMerge({ silent = true, candidate = null } = {}) {
       showToast('Не удалось сохранить настройки на устройстве', { isError: true });
     } else if (!silent) showToast('Синхронизировано с GitHub');
     if (state.route === 'evening' && !state.capsuleDraft.dirty) loadCapsuleDraft();
-    if (['home', 'path', 'evening', 'settings'].includes(state.route) &&
+    if (['home', 'path', 'evening', 'settings', 'kit'].includes(state.route) &&
         (!silent || !appEl.querySelector('input:focus, textarea:focus, details[open]'))) render();
   } catch (err) {
     if (state.sync !== previous) return;
@@ -253,7 +259,7 @@ function cleanupSpeech() {
 
 function navigate(route) {
   toastRoot.replaceChildren();
-  if (state.route === 'wave' && route !== 'wave') cleanupWaveTimers();
+  if (state.route === 'wave' && route !== 'wave' && route !== 'kit') cleanupWaveTimers();
   if (state.route === 'fear' && route !== 'fear') cleanupSpeech();
   if (route === 'settings') state.settingsFrom = state.route;
   if (state.route === 'settings' && route !== 'settings') state.syncDraft = null;
@@ -281,6 +287,7 @@ function startFearFlow() {
     text: '',
     probability: 75,
     horizon: 'two_days',
+    topic: '',
     planIfWorst: '',
     savedId: '',
   };
@@ -296,11 +303,13 @@ function shuffled16() {
   return arr;
 }
 
-function startWaveFlow(initialScore = 7, bodyPreselect = []) {
+function startWaveFlow(initialScore = 7, bodyPreselect = [], quickExercise = '') {
   cleanupWaveTimers();
   state.waveDraft = {
     step: 1,
     bodyParts: [...bodyPreselect],
+    exercises: [],
+    quick: false,
     practice: 'breath',
     breathMode: 'sigh',
     breathActive: false,
@@ -318,7 +327,41 @@ function startWaveFlow(initialScore = 7, bodyPreselect = []) {
     stoneSeconds: 0,
     groundChecks: [false, false, false, false, false],
   };
-  navigate('wave');
+  if (quickExercise) {
+    state.waveDraft.quick = true;
+    state.waveDraft.beforeScore = null;
+    resumePractice(quickExercise);
+  } else navigate('wave');
+}
+
+function trackExercise(id) {
+  const w = state.waveDraft;
+  if (!w.exercises.includes(id)) w.exercises.push(id);
+}
+
+function resumePractice(id) {
+  const w = state.waveDraft;
+  w.step = 2;
+  w.startedAt = Date.now() - w.durationSec * 1000;
+  if (id) {
+    w.practice = ['grid','stone'].includes(id) ? id : 'breath';
+    if (w.practice === 'breath') w.breathMode = id;
+  }
+  w.breathActive = Boolean(id && w.practice === 'breath');
+  toastRoot.replaceChildren();
+  state.route = 'wave';
+  if (w.breathActive) {
+    trackExercise(id);
+    runBreathCycle();
+  }
+  startWaveTimer();
+  render();
+}
+
+function pausePractice() {
+  const w = state.waveDraft;
+  w.durationSec = Math.max(0, Math.round((Date.now() - w.startedAt) / 1000));
+  cleanupWaveTimers();
 }
 
 function formatTodayRu() {
@@ -469,10 +512,11 @@ function renderOnboarding() {
           ${renderKosha({ mood: 'calm', size: 196 })}
         </div>
         <h1 class="display-title">Привет, я <span class="accent">Коша</span>.</h1>
-        <p class="subtitle">Я — твоя бенгальская кошка Москва. Когда станет тревожно, открой меня на минуту: не буду учить жить и говорить «всё будет хорошо», просто помогу выдохнуть и проверить страх фактами.</p>
+        <p class="subtitle">Я — твоя кошка Москва. Вместе можем перевести дыхание или записать то, что тревожит, и вернуться к этому позже.</p>
       </div>
       <div class="flow-footer">
-        <button type="button" class="btn btn-primary btn-full" data-onb-next>Дальше</button>
+        <button type="button" class="btn btn-primary btn-full" data-quick="${favorites(state.data.kit)[0]?.exercise || 'sigh'}">Меня накрывает</button>
+        <button type="button" class="btn btn-secondary btn-full" data-onb-next>Дальше</button>
         <button type="button" class="btn btn-ghost btn-full" data-onb-finish>Пропустить</button>
       </div>
     `;
@@ -531,7 +575,7 @@ function renderOnboarding() {
 function renderHome() {
   setTheme('home');
   const bfDone = countCompletedButterflies(state.data.butterflies);
-  const nextCheck = getUpcomingFears()[0];
+  const first = favorites(state.data.kit)[0]?.exercise || 'sigh';
   const dueCount = getDueFears().length;
   const todayCapsule = latestCapsule();
   const insight = getLatestInsight();
@@ -545,6 +589,10 @@ function renderHome() {
   <header class="topbar">
     <span class="topbar-meta">${esc(formatTodayRu())}</span>
     <div class="topbar-actions">
+      <button type="button" class="butterfly-chip tabular" data-nav="butterflies" aria-label="Твои бабочки: ${bfDone} из 10">
+        ${renderButterflyIcon(bfDone > 0 ? '#89A484' : '#B4A28D', 20)}
+        <span>Бабочки ${bfDone}/10</span>
+      </button>
       <button type="button" class="${syncBtnClass()}" data-nav="settings" data-sync-indicator aria-label="Настройки и синхронизация GitHub">
         ${isGitHubConfigured(state.sync) ? icon('cloud', 18) : icon('settings', 18)}
       </button>
@@ -566,13 +614,12 @@ function renderHome() {
   </div>
 
 
-  <div class="home-cta-row">
-    <button type="button" class="btn btn-primary" data-start-fear>
-      <span>Мне тревожно</span>
+  <div class="home-choices">
+    <button type="button" class="btn btn-primary" data-quick="${first}">
+      <span>Меня накрывает</span><small>${EXERCISES[first]}</small>
     </button>
-    <button type="button" class="butterfly-chip tabular" data-nav="butterflies" aria-label="Твои бабочки: ${bfDone} из 10">
-      ${renderButterflyIcon(bfDone > 0 ? '#A9C2A1' : '#CFC5B8', 22)}
-      <span>Бабочки ${bfDone}/10</span>
+    <button type="button" class="btn btn-secondary" data-start-fear>
+      <span>Мне тревожно</span><small>Записать мысль</small>
     </button>
   </div>
 
@@ -580,25 +627,21 @@ function renderHome() {
     <button type="button" class="quick-tile" data-start-wave>
       <span class="quick-tile-icon wave">${icon('wave', 17)}</span>
       <span class="quick-tile-title">Волна</span>
-      <span class="quick-tile-sub">Дыхание</span>
+      <span class="quick-tile-sub">С оценкой</span>
     </button>
     <button type="button" class="quick-tile" data-nav="capsule">
       <span class="quick-tile-icon capsule">${icon('mail', 16)}</span>
       <span class="quick-tile-title">Капсула</span>
       <span class="quick-tile-sub">${todayCapsule ? 'Сохранена' : 'Записать'}</span>
     </button>
-    <button type="button" class="quick-tile" data-nav="evening">
-      <span class="quick-tile-icon evening">${icon('moon', 16)}</span>
-      <span class="quick-tile-title">Вечер</span>
-      <span class="quick-tile-sub tabular">${
-        dueCount > 0
-          ? `${dueCount} к проверке`
-          : nextCheck
-            ? formatCheck(nextCheck.checkAt)
-            : esc(state.data.profile.eveningTime || '21:00')
-      }</span>
+    <button type="button" class="quick-tile" data-kit>
+      <span class="quick-tile-icon evening">${icon('plus', 18)}</span>
+      <span class="quick-tile-title">Аптечка</span>
+      <span class="quick-tile-sub">Мои опоры</span>
     </button>
   </div>
+
+  ${dueCount ? `<button type="button" class="btn btn-secondary btn-full mt-12" data-nav="evening">Вечер · к проверке ${dueCount}</button>` : ''}
 
   ${insight ? `
   <div class="insight-card">
@@ -681,7 +724,7 @@ function renderFearFlow() {
 
   <div class="field">
     <label for="fear-text-input">Твоя мысль</label>
-    <textarea id="fear-text-input" class="textarea" rows="3" placeholder="Например: отчёт не понравится, или я всех подведу" maxlength="240">${esc(d.text)}</textarea>
+    <textarea id="fear-text-input" class="textarea" rows="2" placeholder="Например: отчёт не понравится, или я всех подведу" maxlength="240">${esc(d.text)}</textarea>
   </div>
 
   ${hasSpeech ? `
@@ -690,10 +733,17 @@ function renderFearFlow() {
     <span>Сказать голосом</span>
   </button>` : ''}
 
-  <div class="chip-wrap mt-12">
+  <details class="details-box thought-examples">
+    <summary>Примеры мыслей ${icon('chevronDown',16)}</summary>
+    <div class="chip-wrap">
     ${FEAR_HINTS.map((h) => `<button type="button" class="chip soft" data-fear-hint="${esc(h)}">${esc(h)}</button>`).join('')}
-  </div>
+    </div>
+  </details>
 
+  <div class="topic-field">
+    <label for="fear-topic">Тема тревоги <span class="muted">· по желанию</span></label>
+    ${topicSelect(d.topic, 'fear-topic')}
+  </div>
   <div class="flow-footer">
     <button type="button" class="btn btn-primary btn-full" id="fear-next-2" data-fear-goto="3" ${d.text.trim() ? '' : 'disabled'}>Дальше</button>
   </div>
@@ -745,7 +795,8 @@ function renderFearFlow() {
   }
 
   // Step 4: saved confirmation
-  const checkAt = state.data.fears.find(f => f.id === d.savedId)?.checkAt;
+  const saved = state.data.fears.find(f => f.id === d.savedId);
+  const checkAt = saved?.checkAt;
   return `
 <main class="screen no-nav">
   <div class="topbar">
@@ -764,6 +815,8 @@ function renderFearFlow() {
       <div class="small muted">Твоя мысль</div>
       <div class="fear-card-quote" style="margin:6px 0 8px;">«${esc(d.text.trim())}»</div>
       <span class="prob-pill tabular ${probTone(d.probability)}">Вероятность: ${d.probability}%</span>
+      ${d.topic ? `<span class="small muted">${TOPICS[d.topic]}</span>` : ''}
+      ${renderSimilar(saved)}
     </div>
   </div>
   <div class="flow-footer">
@@ -797,7 +850,7 @@ function renderWaveFlow() {
   </div>
 
   <h1 class="page-title center">Где ты сейчас чувствуешь тревогу?</h1>
-  <p class="subtitle center">Не мысль. Ощущение в теле.</p>
+  <p class="subtitle center">Можно выбрать несколько мест или пропустить.</p>
 
   <div class="chip-wrap mt-16" style="justify-content:center;">
     ${BODY_PARTS.map((p) => {
@@ -814,6 +867,7 @@ function renderWaveFlow() {
     <input id="wave-before-slider" class="range-slider" type="range" min="1" max="10" step="1" value="${w.beforeScore}" style="--range-mid:var(--slate);">
   </div>
 
+  ${renderSuggestion()}
   <div class="flow-footer">
     <button type="button" class="btn btn-primary btn-full" data-wave-start-practice>Переждать волну</button>
     <button type="button" class="btn btn-ghost btn-full" data-wave-skip-body>Пропустить отметку тела</button>
@@ -904,8 +958,9 @@ function renderWaveFlow() {
     return `
 <main class="screen no-nav">
   <div class="topbar">
-    <button type="button" class="icon-btn" data-wave-back-1 aria-label="Назад">${icon('back', 18)}</button>
-    <span class="topbar-meta tabular">Было ${w.beforeScore}</span>
+    ${w.quick ? '' : `<button type="button" class="icon-btn" data-wave-back-1 aria-label="Назад">${icon('back', 18)}</button>`}
+    <span class="topbar-meta tabular">${w.quick ? 'Я рядом' : 'Было ' + w.beforeScore}</span>
+    <button type="button" class="chip kit-link" data-kit>${icon('plus',15)} Аптечка</button>
     <button type="button" class="icon-btn" data-nav="home" aria-label="Выйти на главную">${icon('close', 18)}</button>
   </div>
 
@@ -942,7 +997,13 @@ function renderWaveFlow() {
     `).join('')}
   </div>
   <div class="meter-legend"><span>1 — спокойно</span><span>10 — очень сильно</span></div>
-  <div class="stepper-caption" role="status">${w.afterScore == null ? 'Выбери оценку' : esc(anxietyCaption(w.afterScore))} · было ${w.beforeScore}</div>
+  <div class="stepper-caption" role="status">${w.afterScore == null ? 'Выбери оценку' : esc(anxietyCaption(w.afterScore))}${w.quick ? '' : ' · было ' + w.beforeScore}</div>
+  ${w.quick ? `<div class="topic-field">
+    <label for="quick-before">Как было в начале? <span class="muted">· по желанию</span></label>
+    <select class="select" id="quick-before"><option value="">Не помню / пропустить</option>
+      ${Array.from({length:10}, (_,i) => `<option ${w.beforeScore === i+1 ? 'selected' : ''}>${i+1}</option>`).join('')}
+    </select>
+  </div>` : ''}
   <div class="flow-footer">
     <button type="button" class="btn btn-primary btn-full" data-wave-finish ${w.afterScore == null ? 'disabled' : ''}>Посмотреть итог</button>
   </div>
@@ -950,8 +1011,8 @@ function renderWaveFlow() {
   }
 
   // Step 4: summary
-  const diff = w.beforeScore - w.afterScore;
-  const change = diff > 0 ? 'Стало немного легче.' : diff < 0 ? 'Сейчас тревога сильнее.' : 'Ощущения пока те же.';
+  const diff = w.beforeScore === null ? null : w.beforeScore - w.afterScore;
+  const change = diff === null ? 'Спасибо, что отметила своё состояние.' : diff > 0 ? 'Стало немного легче.' : diff < 0 ? 'Сейчас тревога сильнее.' : 'Ощущения пока те же.';
   const message = `${change} Можно отдохнуть или попробовать другое упражнение.`;
   return `
 <main class="screen no-nav">
@@ -966,7 +1027,7 @@ function renderWaveFlow() {
     ${renderKosha({ mood: diff > 0 ? 'happy' : 'calm', size: 184 })}
   </div>
   <div class="center">
-    <h1 class="display-title tabular">Было ${w.beforeScore}.<br>Стало ${w.afterScore}.</h1>
+    <h1 class="display-title tabular">${diff === null ? `Сейчас ${w.afterScore} из 10` : `Было ${w.beforeScore}.<br>Стало ${w.afterScore}.`}</h1>
     <p class="subtitle" style="max-width:30ch;margin:12px auto 0;">${esc(message)}</p>
   </div>
   <div class="flow-footer">
@@ -1206,6 +1267,72 @@ function renderFearCheckCard(f, { early = false } = {}) {
 </div>`;
 }
 
+function topicSelect(topic, id, fearId = '') {
+  return `<select class="select topic-select" id="${esc(id)}" aria-label="Тема тревоги"
+    ${fearId ? `data-topic-id="${esc(fearId)}"` : ''}>
+    <option value="">Без темы</option>
+    ${Object.entries(TOPICS).map(([key,label]) =>
+      `<option value="${key}" ${topic === key ? 'selected' : ''}>${label}</option>`).join('')}
+  </select>`;
+}
+
+function renderSimilar(fear) {
+  if (!fear) return '';
+  const matches = similarFears(fear, state.data.fears);
+  if (!matches.length) return '';
+  const stats = computeRealityStats(matches);
+  const verdicts = { no:'Не сбылось', yes:'Сбылось', partial:'Частично' };
+  return `<details class="details-box similar">
+    <summary>Похожие мысли · ${matches.length} ${icon('chevronDown',16)}</summary>
+    <p class="small">Не сбылось · ${stats.noCount}<br>Частично · ${stats.partialCount}<br>Сбылось · ${stats.yesCount}</p>
+    <p class="small muted">Совпадения по словам и теме. В этот раз всё может сложиться иначе.</p>
+    ${matches.slice(0,5).map(f => `<div class="similar-entry">
+      <div class="tiny muted">${esc(formatCheck(f.createdAt))} · ${verdicts[f.status]}</div>
+      <div>«${esc(f.text)}»</div>
+      ${f.outcomeNote ? `<div class="small muted">На деле · ${esc(f.outcomeNote)}</div>` : ''}
+    </div>`).join('')}
+    ${matches.length > 5 ? '<p class="small muted">Показаны пять самых близких совпадений.</p>' : ''}
+  </details>`;
+}
+
+function renderTopics() {
+  const rows = topicStats(state.data.fears);
+  return `<div class="card">
+    <h2 class="section-title">Темы тревог</h2>
+    ${rows.length ? `<div class="stats-table"><table>
+      <thead><tr><th>Тема</th><th>Всего</th><th>Проверено</th><th>Не сбылось</th></tr></thead>
+      <tbody>${rows.map(row => `<tr><th scope="row">${row.label}</th>
+        <td>${row.count}</td><td>${row.checked}</td>
+        <td>${row.percent == null ? '—' : row.percent + '%'}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="small muted">Процент рассчитан только по проверенным записям с темой.</p>` :
+    '<p class="small muted">Выбери тему при записи мысли или в истории ниже. Здесь появятся твои наблюдения.</p>'}
+  </div>`;
+}
+
+function renderSuggestion() {
+  const pick = suggestedPractice(state.data.waves);
+  return pick ? `<div class="card suggestion">
+    <p class="small">После упражнения «${pick.label}» оценка снижалась в ${pick.lighter} из ${pick.count} сеансов с двумя оценками.</p>
+    <button type="button" class="btn btn-secondary btn-full" data-quick="${pick.id}">Повторить · ${pick.label}</button>
+  </div>` : '';
+}
+
+function renderExercises() {
+  const rows = practiceStats(state.data.waves);
+  const score = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+  return `<div class="card">
+    <h2 class="section-title">Мои упражнения</h2>
+    ${rows.length ? `<p class="small muted">Сравнение до и после — только для сеансов с одним упражнением и двумя оценками. Смешанные сеансы учитываются в числе запусков каждого упражнения.</p>
+      ${rows.map(row => `<div class="practice-stat">
+        <div class="row-between"><strong>${row.label}</strong>
+        <span class="tabular">${row.count ? score(row.before) + ' → ' + score(row.after) : '—'}</span></div>
+        <div class="tiny muted">Сеансов · ${row.uses} &nbsp; Сравнений · ${row.count}</div>
+      </div>`).join('')}
+      ${renderSuggestion()}` : '<p class="small muted">После первого упражнения с итоговой оценкой здесь появятся результаты. Ранние версии не различали, какие упражнения ты попробовала.</p>'}
+  </div>`;
+}
+
 function renderPath() {
   setTheme('home');
   const stats = computeRealityStats(state.data.fears);
@@ -1259,6 +1386,8 @@ function renderPath() {
     `}
   </div>
 
+  ${renderTopics()}
+
   <div class="card">
     <h2 class="section-title">До и после «Волны»</h2>
     ${
@@ -1269,9 +1398,11 @@ function renderPath() {
       </div>
       <p class="small muted center" style="margin:0;">Среднее за ${waveStats.count} ${pluralWaves(waveStats.count)} · ${formatDuration(waveStats.avgDurationSec)}</p>
     `
-        : `<p class="small muted mt-8" style="margin-bottom:0;">Пока не было отмеченных волн. Когда накроет — открой «Волну» на главном экране.</p>`
+        : `<p class="small muted mt-8" style="margin-bottom:0;">Для сравнения нужны две оценки. В «Волне» отметь, как было в начале и в конце.</p>`
     }
   </div>
+
+  ${renderExercises()}
 
   <div class="card">
     <h2 class="section-title">Карта тела</h2>
@@ -1363,6 +1494,8 @@ function renderPath() {
               <span class="status-tag ${esc(f.status)}">${statusLabels[f.status] || 'Записано'}</span>
             </div>
             <div style="font-size:14.5px;line-height:1.4;">«${esc(f.text)}»</div>
+            ${topicSelect(f.topic, 'topic-' + f.id, f.id)}
+            ${f.status === 'pending' ? renderSimilar(f) : ''}
             ${f.outcomeNote ? `<div class="tiny muted">На деле: ${esc(f.outcomeNote)}</div>` : ''}
             <div class="row-between" style="justify-content:flex-end;gap:4px;">
               ${f.status === 'pending' ? `<button type="button" class="btn-ghost" style="min-height:34px;font-size:12.5px;" data-check-now="${esc(f.id)}">Проверить</button>` : ''}
@@ -1491,6 +1624,7 @@ function renderSettings() {
 
   <div class="card">
     <h2 class="section-title">Резервная копия</h2>
+    <p class="small muted">JSON содержит весь дневник и аптечку, включая фото, сообщения и номер близкого. Храни файл в надёжном месте.</p>
     <div class="stack-sm mt-12">
       <button type="button" class="btn btn-secondary btn-full" data-export-json>
         ${icon('download', 16)} Экспорт JSON
@@ -1513,7 +1647,7 @@ function render() {
   const focusKey = active?.getAttributeNames().find(key => key.startsWith('data-'));
   const focusValue = focusKey && active.getAttribute(focusKey);
   const openPanels = Array.from(appEl.querySelectorAll('details'), panel => panel.open);
-  if (!state.data.profile.onboardingDone && state.route !== 'settings') {
+  if (!state.data.profile.onboardingDone && !['settings','wave','kit'].includes(state.route)) {
     state.route = 'onboarding';
   }
   const step = { onboarding: state.onboardingStep, wave: state.waveDraft.step, fear: state.fearDraft.step }[state.route];
@@ -1523,6 +1657,10 @@ function render() {
   appEl.dataset.route = state.route;
   appEl.classList.toggle('new-screen', changed);
   switch (state.route) {
+    case 'kit':
+      setTheme('home');
+      appEl.innerHTML = renderKit(state.data.kit, esc, isGitHubConfigured(state.sync), state.kitFrom === 'wave');
+      break;
     case 'onboarding':
       appEl.innerHTML = renderOnboarding();
       break;
@@ -1553,7 +1691,7 @@ function render() {
   bindDynamicHandlers();
   updateSyncButtonIndicators();
   appEl.querySelector('.nav-item.active')?.setAttribute('aria-current', 'page');
-  appEl.querySelectorAll('.seg-btn, .chip:not(.soft), .ground-item, .bf-step, .bf-pill').forEach(btn => {
+  appEl.querySelectorAll('.seg-btn, .chip:not(.soft):not(.kit-link), .ground-item, .bf-step, .bf-pill').forEach(btn => {
     btn.setAttribute('aria-pressed', String(btn.matches('.selected, .active, .checked')));
   });
   appEl.querySelectorAll('[data-fear-score]').forEach(btn => {
@@ -1585,6 +1723,27 @@ function render() {
 }
 
 function bindDynamicHandlers() {
+  if (state.route === 'kit') {
+    bindKit(appEl, {
+      state, persist: persistLocal, render, toast: showToast,
+      back: () => state.kitFrom === 'wave' ? resumePractice() : navigate('home'),
+    });
+  }
+  appEl.querySelectorAll('[data-kit]').forEach(btn => {
+    btn.onclick = () => {
+      state.kitFrom = state.route;
+      if (state.route === 'wave') pausePractice();
+      navigate('kit');
+    };
+  });
+  appEl.querySelectorAll('[data-quick]').forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.dataset.quick;
+      if (state.route === 'wave' || (state.route === 'kit' && state.kitFrom === 'wave')) resumePractice(id);
+      else startWaveFlow(null, [], id);
+    };
+  });
+
   // Navigation
   appEl.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => navigate(btn.dataset.nav));
@@ -1614,7 +1773,8 @@ function bindDynamicHandlers() {
       if (nameInput) state.data.profile.userName = nameInput.value.trim();
       if (timeInput && timeInput.value) state.data.profile.eveningTime = timeInput.value;
       state.data.profile.onboardingDone = true;
-      state.data.profile.updatedAt = Date.now();
+      // Skipping setup on a new device must not replace a configured profile.
+      state.data.profile.updatedAt = nameInput || timeInput ? Date.now() : 1;
       persistLocal();
       navigate('home');
     });
@@ -1646,6 +1806,20 @@ function bindDynamicHandlers() {
     state.data.profile.updatedAt = Date.now();
     persistLocal();
     render();
+  });
+
+  document.getElementById('fear-topic')?.addEventListener('change', event => {
+    state.fearDraft.topic = event.target.value;
+  });
+  appEl.querySelectorAll('[data-topic-id]').forEach(select => {
+    select.onchange = () => {
+      const fear = state.data.fears.find(f => f.id === select.dataset.topicId);
+      if (!fear) return;
+      fear.topic = select.value;
+      fear.topicUpdatedAt = Math.max(Date.now(), (fear.topicUpdatedAt || 0) + 1);
+      persistLocal();
+      render();
+    };
   });
 
   // Fear flow
@@ -1693,6 +1867,7 @@ function bindDynamicHandlers() {
       if (text && !FEAR_HINTS.includes(text) && !window.confirm('Заменить введённый текст примером?')) return;
       cleanupSpeech();
       state.fearDraft.text = btn.dataset.fearHint;
+      btn.closest('details').open = false;
       render();
     });
   });
@@ -1732,6 +1907,7 @@ function bindDynamicHandlers() {
     const item = {
       id: uid('fear'),
       text: state.fearDraft.text.trim(),
+      topic: state.fearDraft.topic,
       anxietyBefore: state.fearDraft.anxietyBefore,
       anxietyAfter: null,
       probability: state.fearDraft.probability,
@@ -1781,12 +1957,10 @@ function bindDynamicHandlers() {
     });
   }
   const enterWavePractice = () => {
-    state.waveDraft.step = 2;
     state.waveDraft.afterScore = null;
-    state.waveDraft.startedAt = Date.now();
+    state.waveDraft.exercises = [];
     state.waveDraft.durationSec = 0;
-    startWaveTimer();
-    render();
+    resumePractice();
   };
   appEl.querySelector('[data-wave-start-practice]')?.addEventListener('click', enterWavePractice);
   appEl.querySelector('[data-wave-skip-body]')?.addEventListener('click', () => {
@@ -1796,13 +1970,14 @@ function bindDynamicHandlers() {
   appEl.querySelector('[data-wave-back-1]')?.addEventListener('click', () => {
     cleanupWaveTimers();
     state.waveDraft.step = 1;
+    state.waveDraft.exercises = [];
+    state.waveDraft.durationSec = 0;
+    state.waveDraft.afterScore = null;
     render();
   });
-  appEl.querySelector('[data-wave-back-2]')?.addEventListener('click', () => {
-    state.waveDraft.step = 2;
-    state.waveDraft.startedAt = Date.now() - state.waveDraft.durationSec * 1000;
-    startWaveTimer();
-    render();
+  appEl.querySelector('[data-wave-back-2]')?.addEventListener('click', () => resumePractice());
+  document.getElementById('quick-before')?.addEventListener('change', event => {
+    state.waveDraft.beforeScore = Number(event.target.value) || null;
   });
   appEl.querySelectorAll('[data-wave-practice]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1820,6 +1995,7 @@ function bindDynamicHandlers() {
     btn.addEventListener('click', () => {
       state.waveDraft.breathMode = btn.dataset.breathMode;
       if (state.waveDraft.breathActive) {
+        trackExercise(state.waveDraft.breathMode);
         runBreathCycle();
       }
       render();
@@ -1834,6 +2010,7 @@ function bindDynamicHandlers() {
       render();
     } else {
       state.waveDraft.breathActive = true;
+      trackExercise(state.waveDraft.breathMode);
       runBreathCycle();
       render();
     }
@@ -1848,6 +2025,7 @@ function bindDynamicHandlers() {
   // Attention grid
   appEl.querySelectorAll('[data-grid-num]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      trackExercise('grid');
       const n = Number(btn.dataset.gridNum);
       if (n === state.waveDraft.gridNext) {
         state.waveDraft.gridWrong = 0;
@@ -1861,7 +2039,7 @@ function bindDynamicHandlers() {
         state.waveDraft.gridWrong = n;
         setTimeout(() => {
           state.waveDraft.gridWrong = 0;
-          if (state.route === 'wave' && state.waveDraft.practice === 'grid') render();
+          if (state.route === 'wave' && state.waveDraft.step === 2 && state.waveDraft.practice === 'grid') render();
         }, 320);
       }
       render();
@@ -1881,6 +2059,7 @@ function bindDynamicHandlers() {
     const startHold = (e) => {
       e.preventDefault();
       if (state.waveDraft.stoneHolding) return;
+      trackExercise('stone');
       state.waveDraft.stoneSeconds = 0;
       state.waveDraft.stoneHolding = true;
       stoneBtn.classList.add('holding');
@@ -1917,6 +2096,7 @@ function bindDynamicHandlers() {
   }
   appEl.querySelectorAll('[data-ground-check]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      trackExercise('stone');
       const idx = Number(btn.dataset.groundCheck);
       state.waveDraft.groundChecks[idx] = !state.waveDraft.groundChecks[idx];
       triggerHaptic(10, state.data.profile.hapticEnabled);
@@ -1925,10 +2105,8 @@ function bindDynamicHandlers() {
   });
 
   appEl.querySelector('[data-wave-goto-after]')?.addEventListener('click', () => {
-    cleanupWaveTimers();
-    const w = state.waveDraft;
-    w.durationSec = Math.max(0, Math.round((Date.now() - w.startedAt) / 1000));
-    w.step = 3;
+    pausePractice();
+    state.waveDraft.step = 3;
     render();
   });
   appEl.querySelectorAll('[data-after-score]').forEach(btn => {
@@ -1950,6 +2128,8 @@ function bindDynamicHandlers() {
       durationSec,
       bodyParts: [...state.waveDraft.bodyParts],
       practice: state.waveDraft.practice,
+      exercises: [...state.waveDraft.exercises],
+      quick: state.waveDraft.quick,
       createdAt: now,
       updatedAt: now,
     });
@@ -2194,7 +2374,7 @@ function bindDynamicHandlers() {
       showToast('Укажи репозиторий и токен GitHub', { isError: true });
       return;
     }
-    if (!window.confirm(`Объединить записи этого устройства с ${candidate.ghRepo}/${candidate.ghPath}? Все записи станут доступны тем, у кого есть доступ к репозиторию.`)) return;
+    if (!window.confirm(`Объединить записи этого устройства с ${candidate.ghRepo}/${candidate.ghPath}? Дневник и аптечка, включая номер, сообщения и фото, будут видны всем с доступом к репозиторию.`)) return;
     clearTimeout(pushTimer);
     void performPullAndMerge({ silent: false, candidate });
   });

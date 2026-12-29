@@ -1,3 +1,5 @@
+import { EXERCISES, TOPICS, validKitItem } from './insights.js';
+
 // Local data model, domain definitions, and deterministic conflict-free merge for GitHub sync.
 
 export const DATA_STORAGE_KEY = 'kosha_data_v1';
@@ -143,7 +145,7 @@ export const BUTTERFLY_TASKS = [
     color: '#C9D6CB',
     accent: '#4D6A54',
     title: 'Вернуться к цифрам',
-    subtitle: 'Память помнит попадания, а не все 9 из 10 мимо',
+    subtitle: 'Сравни свои ожидания с тем, что произошло',
     steps: [
       'Закрой вечером хотя бы один ранее записанный прогноз',
       'Посмотри в «Моём пути», сколько твоих страхов не сбылось',
@@ -215,6 +217,7 @@ export function createInitialData() {
       dismissedInsightId: '',
       updatedAt: now,
     },
+    kit: [],
     fears: [],
     waves: [],
     butterflies: {},
@@ -246,6 +249,7 @@ export function normalizeData(raw) {
       artStyle: raw.profile?.artStyle === 'disney' ? 'disney' : 'pixar',
       updatedAt: Number(raw.profile?.updatedAt || base.profile.updatedAt),
     },
+    kit: Array.isArray(raw.kit) ? raw.kit.filter(item => item && typeof item.id === 'string' && validKitItem(item)) : [],
     fears: Array.isArray(raw.fears) ? raw.fears.filter((x) => x && x.id) : [],
     waves: Array.isArray(raw.waves) ? raw.waves.filter((x) => x && x.id) : [],
     butterflies: raw.butterflies && typeof raw.butterflies === 'object' ? raw.butterflies : {},
@@ -262,10 +266,17 @@ export function readDataset(raw) {
   const validScore = n => Number.isInteger(n) && n >= 1 && n <= 10;
   if (raw?.version !== 1 || typeof raw.profile?.userName !== 'string' ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(raw.profile.eveningTime) ||
-      !validList(raw.fears, f => typeof f.text === 'string' &&
+      (raw.kit !== undefined && (!validList(raw.kit, validKitItem) ||
+        new Set(raw.kit.map(i => i.id)).size !== raw.kit.length)) ||
+      !validList(raw.fears, f => typeof f.text === 'string' && (f.topic === undefined || f.topic === '' ||
+        (typeof f.topic === 'string' && Object.hasOwn(TOPICS, f.topic))) &&
+        (f.topicUpdatedAt === undefined || Number.isFinite(f.topicUpdatedAt)) &&
         ['pending', 'no', 'partial', 'yes'].includes(f.status) &&
         Number.isFinite(f.probability) && f.probability >= 0 && f.probability <= 100) ||
-      !validList(raw.waves, w => validScore(w.beforeScore) && validScore(w.afterScore) &&
+      !validList(raw.waves, w => (validScore(w.beforeScore) || (w.quick === true && w.beforeScore === null)) &&
+        validScore(w.afterScore) && (w.exercises === undefined || (Array.isArray(w.exercises) &&
+        new Set(w.exercises).size === w.exercises.length &&
+        w.exercises.every(id => typeof id === 'string' && Object.hasOwn(EXERCISES, id)))) &&
         Array.isArray(w.bodyParts) && w.bodyParts.every(id => BODY_PARTS.some(p => p.id === id))) ||
       !validList(raw.plans, p => typeof p.trigger === 'string' && typeof p.action === 'string') ||
       !validList(raw.capsules, c => typeof c.dateKey === 'string' && typeof c.note === 'string') ||
@@ -315,7 +326,7 @@ export function saveSyncSettings(settings) {
   }
 }
 
-function mergeArrayById(localArr, remoteArr, deletedMap) {
+function mergeArrayById(localArr, remoteArr, deletedMap, mergeFields) {
   const byId = new Map();
   for (const item of [...(localArr || []), ...(remoteArr || [])]) {
     if (!item || !item.id) continue;
@@ -323,20 +334,27 @@ function mergeArrayById(localArr, remoteArr, deletedMap) {
     const itemTs = Number(item.updatedAt || item.createdAt || 0);
     if (deletedAt && (item.id.startsWith('plan_default_') || deletedAt >= itemTs)) continue;
     const prev = byId.get(item.id);
-    if (!prev || itemTs >= Number(prev.updatedAt || prev.createdAt || 0)) {
-      byId.set(item.id, item);
-    }
+    const latest = !prev || itemTs >= Number(prev.updatedAt || prev.createdAt || 0) ? item : prev;
+    byId.set(item.id, prev && mergeFields ? mergeFields(latest, latest === item ? prev : item) : latest);
   }
   return Array.from(byId.values()).sort(
     (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
   );
 }
 
+// A phone can tag a fear while another device records its outcome.
+function mergeFear(latest, other) {
+  if ((other.topicUpdatedAt || 0) > (latest.topicUpdatedAt || 0)) {
+    return { ...latest, topic: other.topic, topicUpdatedAt: other.topicUpdatedAt };
+  }
+  return latest;
+}
+
 export function mergeDatasets(localRaw, remoteRaw) {
   const local = normalizeData(localRaw);
   const remote = normalizeData(remoteRaw);
 
-  // Merge tombstones (keep newest deletion timestamp per id, cap to 300 entries).
+  // Retain one tombstone per id so long-offline devices cannot restore deleted media.
   const deletedMap = new Map();
   for (const entry of [...local.deletedIds, ...remote.deletedIds]) {
     if (!entry || !entry.id) continue;
@@ -346,8 +364,7 @@ export function mergeDatasets(localRaw, remoteRaw) {
   }
   const deletedIds = Array.from(deletedMap.entries())
     .map(([id, deletedAt]) => ({ id, deletedAt }))
-    .sort((a, b) => b.deletedAt - a.deletedAt)
-    .slice(0, 300);
+    .sort((a, b) => b.deletedAt - a.deletedAt || a.id.localeCompare(b.id));
 
   // Merge profile by newest updatedAt (preserve onboardingDone if true on either side when user already started).
   const localProfileTs = Number(local.profile.updatedAt || 0);
@@ -375,7 +392,8 @@ export function mergeDatasets(localRaw, remoteRaw) {
   return {
     version: 1,
     profile,
-    fears: mergeArrayById(local.fears, remote.fears, deletedMap),
+    kit: mergeArrayById(local.kit, remote.kit, deletedMap),
+    fears: mergeArrayById(local.fears, remote.fears, deletedMap, mergeFear),
     waves: mergeArrayById(local.waves, remote.waves, deletedMap),
     butterflies,
     capsules: mergeArrayById(local.capsules, remote.capsules, deletedMap),
@@ -429,7 +447,8 @@ export function computeRealityStats(fears) {
 }
 
 export function computeWaveStats(waves) {
-  if (!waves || !waves.length) {
+  waves = (waves || []).filter(w => Number.isFinite(w.beforeScore) && Number.isFinite(w.afterScore));
+  if (!waves.length) {
     return { count: 0, avgBefore: 0, avgAfter: 0, avgDrop: 0, avgDurationSec: 0 };
   }
   const n = waves.length;
