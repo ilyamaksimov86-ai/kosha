@@ -149,3 +149,34 @@ test('interrupted upload is reusable and a missing remote photo never overwrites
   await assert.rejects(exchange(createInitialData()), /Фото не найдено/);
   assert.equal(repo.writes, 2);
 });
+
+test('new features synchronize in both directions without losing independent offline preferences', async t => {
+  const { preference, setPreference, giveGift } = await import('../js/moments.js');
+  const repo = mockRepo(t);
+  const a = diary();
+  setPreference(a,'minutes',10);
+  setPreference(a,'voice',true);
+  giveGift(a,'shell');
+  a.morningNotes.push({id:'morning_a_1',text:'Заметка',dueAt:30,createdAt:10,updatedAt:10,done:false});
+  await exchange(a);
+  const b = await exchange(createInitialData());
+  assert.equal(preference(b,'minutes'),10);
+  assert.equal(preference(b,'selected'),'shell');
+  assert.equal(b.morningNotes[0].text,'Заметка');
+  setPreference(b,'sound','rain');
+  setPreference(a,'reminder',true);
+  Object.assign(b.morningNotes[0],{done:true,updatedAt:50});
+  await exchange(b);
+  const merged = await exchange(a);
+  assert.equal(preference(merged,'sound'),'rain');
+  assert.equal(preference(merged,'voice'),true);
+  assert.equal(preference(merged,'reminder'),true);
+  assert.ok(merged.morningNotes[0].done);
+  merged.morningNotes = [];
+  merged.deletedIds.push({id:'morning_a_1',deletedAt:60});
+  await exchange(merged);
+  assert.equal((await exchange(b)).morningNotes.length,0);
+  const before = repo.writes;
+  await exchange(merged);
+  assert.equal(repo.writes,before);
+});
