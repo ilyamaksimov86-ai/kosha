@@ -1,0 +1,2299 @@
+import {
+  BODY_PARTS,
+  BUTTERFLY_TASKS,
+  CAPSULE_MOODS,
+  FEAR_HINTS,
+  HORIZON_OPTIONS,
+  KOSHA_PHRASES,
+  computeBodyMap,
+  computeCheckTimestamp,
+  computeRealityStats,
+  computeWaveStats,
+  countCompletedButterflies,
+  dateKey,
+  formatRelativeDays,
+  loadLocalData,
+  loadSyncSettings,
+  saveLocalData,
+  saveSyncSettings,
+  uid,
+} from './data.js';
+import {
+  icon,
+  renderButterfliesOrbit,
+  renderButterflyIcon,
+  renderKoshaSvg,
+  renderTangledThreadSvg,
+} from './kosha-art.js';
+import {
+  playGentleTone,
+  playSoftPurrBurst,
+  startAmbientPurr,
+  stopAmbientPurr,
+  triggerHaptic,
+} from './audio.js';
+import {
+  createPairingUrl,
+  isGitHubConfigured,
+  parsePairingHash,
+  pushRemoteDataset,
+  syncPullAndMerge,
+  testGitHubConnection,
+} from './sync.js';
+
+const appEl = document.getElementById('app');
+const toastRoot = document.getElementById('toast-root');
+const metaTheme = document.getElementById('meta-theme-color');
+
+const state = {
+  data: loadLocalData(),
+  sync: loadSyncSettings(),
+  syncStatus: 'idle', // idle | syncing | synced | error
+  route: 'home', // onboarding | home | fear | wave | butterflies | capsule | evening | path | settings
+  koshaPhrase: '',
+  koshaMoodTemp: '',
+  onboardingStep: 0,
+
+  fearDraft: {
+    step: 1,
+    anxietyBefore: 6,
+    text: '',
+    probability: 75,
+    horizon: 'two_days',
+    planIfWorst: '',
+    savedId: '',
+  },
+
+  waveDraft: {
+    step: 1,
+    bodyParts: [],
+    practice: 'breath', // breath | grid | stone
+    breathMode: 'sigh', // sigh | calm446
+    breathActive: false,
+    purrOn: false,
+    phaseLabel: 'Нажми, чтобы начать',
+    startedAt: 0,
+    durationSec: 0,
+    beforeScore: 7,
+    afterScore: 4,
+    gridNumbers: [],
+    gridNext: 1,
+    gridDone: false,
+    gridWrong: 0,
+    stoneHolding: false,
+    stoneSeconds: 0,
+    groundChecks: [false, false, false, false, false],
+  },
+
+  butterflySelected: 1,
+  butterflyCelebration: null,
+
+  eveningTab: 'checks', // checks | feeling
+  eveningNoteMood: 'quiet',
+  eveningNoteText: '',
+  outcomeNotes: {},
+
+  capsuleDraft: {
+    mood: 'quiet',
+    note: '',
+  },
+
+  pathFilter: 'all', // all | pending | no | partial | yes
+  newPlanTrigger: '',
+  newPlanAction: '',
+};
+
+let pushTimer = null;
+let breathTimer = null;
+let waveElapsedTimer = null;
+let stoneInterval = null;
+let phraseTimer = null;
+let speechRec = null;
+
+function esc(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function showToast(msg, { isError = false, ms = 2600 } = {}) {
+  const el = document.createElement('div');
+  el.className = `toast${isError ? ' error' : ''}`;
+  el.textContent = msg;
+  toastRoot.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = '0';
+    el.style.transition = 'opacity 200ms ease';
+    setTimeout(() => el.remove(), 220);
+  }, ms);
+}
+
+function setTheme(theme) {
+  appEl.classList.remove('theme-wave', 'theme-evening');
+  let color = '#FAF5EE';
+  if (theme === 'wave') {
+    appEl.classList.add('theme-wave');
+    color = '#EFF4F8';
+  } else if (theme === 'evening') {
+    appEl.classList.add('theme-evening');
+    color = '#F3F6F1';
+  }
+  if (metaTheme) metaTheme.setAttribute('content', color);
+}
+
+function persistLocal({ schedulePush = true } = {}) {
+  saveLocalData(state.data);
+  if (schedulePush && isGitHubConfigured(state.sync)) {
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      void performBackgroundPush();
+    }, 1500);
+  }
+}
+
+async function performBackgroundPush() {
+  if (!isGitHubConfigured(state.sync)) return;
+  state.syncStatus = 'syncing';
+  updateSyncButtonIndicators();
+  try {
+    const res = await pushRemoteDataset(state.sync, state.data);
+    state.sync.ghRemoteSha = res.sha || state.sync.ghRemoteSha;
+    state.sync.lastSyncAt = Date.now();
+    state.sync.lastSyncError = '';
+    if (res.data) {
+      state.data = res.data;
+      saveLocalData(state.data);
+    }
+    saveSyncSettings(state.sync);
+    state.syncStatus = 'synced';
+  } catch (err) {
+    state.sync.lastSyncError = err?.message || 'Ошибка синхронизации';
+    saveSyncSettings(state.sync);
+    state.syncStatus = 'error';
+  }
+  updateSyncButtonIndicators();
+}
+
+async function performPullAndMerge({ silent = true } = {}) {
+  if (!isGitHubConfigured(state.sync)) return;
+  state.syncStatus = 'syncing';
+  updateSyncButtonIndicators();
+  try {
+    const res = await syncPullAndMerge(state.sync, state.data);
+    state.sync.ghRemoteSha = res.sha || state.sync.ghRemoteSha;
+    state.sync.lastSyncAt = Date.now();
+    state.sync.lastSyncError = '';
+    if (res.data) {
+      state.data = res.data;
+      saveLocalData(state.data);
+    }
+    saveSyncSettings(state.sync);
+    state.syncStatus = 'synced';
+    if (!silent) showToast('Синхронизировано с GitHub');
+    render();
+  } catch (err) {
+    state.sync.lastSyncError = err?.message || 'Не удалось связаться с GitHub';
+    saveSyncSettings(state.sync);
+    state.syncStatus = 'error';
+    if (!silent) showToast(state.sync.lastSyncError, { isError: true });
+    updateSyncButtonIndicators();
+  }
+}
+
+function updateSyncButtonIndicators() {
+  document.querySelectorAll('[data-sync-indicator]').forEach((el) => {
+    el.classList.remove('synced', 'syncing', 'error');
+    if (isGitHubConfigured(state.sync)) {
+      if (state.syncStatus === 'syncing') el.classList.add('syncing');
+      else if (state.syncStatus === 'error') el.classList.add('error');
+      else if (state.sync.lastSyncAt) el.classList.add('synced');
+    }
+  });
+}
+
+function cleanupWaveTimers() {
+  clearTimeout(breathTimer);
+  breathTimer = null;
+  clearInterval(waveElapsedTimer);
+  waveElapsedTimer = null;
+  clearInterval(stoneInterval);
+  stoneInterval = null;
+  stopAmbientPurr();
+  state.waveDraft.breathActive = false;
+  state.waveDraft.purrOn = false;
+  state.waveDraft.stoneHolding = false;
+}
+
+function cleanupSpeech() {
+  if (speechRec) {
+    try {
+      speechRec.stop();
+    } catch {
+      // ignore
+    }
+    speechRec = null;
+  }
+}
+
+function navigate(route) {
+  if (state.route === 'wave' && route !== 'wave') cleanupWaveTimers();
+  if (state.route === 'fear' && route !== 'fear') cleanupSpeech();
+  state.route = route;
+  if (route === 'butterflies') {
+    state.butterflyCelebration = null;
+    const firstIncomplete = BUTTERFLY_TASKS.find((t) => {
+      const e = state.data.butterflies[String(t.id)];
+      return !(e && e.checks?.[0] && e.checks?.[1]);
+    });
+    if (firstIncomplete) state.butterflySelected = firstIncomplete.id;
+  }
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function startFearFlow() {
+  state.fearDraft = {
+    step: 1,
+    anxietyBefore: 6,
+    text: '',
+    probability: 75,
+    horizon: 'two_days',
+    planIfWorst: '',
+    savedId: '',
+  };
+  navigate('fear');
+}
+
+function shuffled16() {
+  const arr = Array.from({ length: 16 }, (_, i) => i + 1);
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function startWaveFlow(initialScore = 7, bodyPreselect = []) {
+  cleanupWaveTimers();
+  state.waveDraft = {
+    step: 1,
+    bodyParts: [...bodyPreselect],
+    practice: 'breath',
+    breathMode: 'sigh',
+    breathActive: false,
+    purrOn: false,
+    phaseLabel: 'Нажми, чтобы начать',
+    startedAt: 0,
+    durationSec: 0,
+    beforeScore: Math.max(1, Math.min(10, Number(initialScore) || 7)),
+    afterScore: Math.max(1, (Number(initialScore) || 7) - 3),
+    gridNumbers: shuffled16(),
+    gridNext: 1,
+    gridDone: false,
+    gridWrong: 0,
+    stoneHolding: false,
+    stoneSeconds: 0,
+    groundChecks: [false, false, false, false, false],
+  };
+  navigate('wave');
+}
+
+function formatTodayRu() {
+  const d = new Date();
+  const formatted = d.toLocaleDateString('ru-RU', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
+function anxietyCaption(val) {
+  if (val <= 2) return 'почти спокойно';
+  if (val <= 4) return 'лёгкий фон';
+  if (val <= 6) return 'заметно тревожно';
+  if (val <= 8) return 'сильно накрывает';
+  return 'очень остро, я рядом';
+}
+
+function scoreTone(val) {
+  if (val >= 7) return 'high';
+  if (val >= 4) return 'mid';
+  return 'low';
+}
+
+function pluralWaves(n) {
+  const abs = Math.abs(n) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return 'волн';
+  if (last === 1) return 'волну';
+  if (last >= 2 && last <= 4) return 'волны';
+  return 'волн';
+}
+
+function probTone(prob) {
+  if (prob >= 70) return 'high';
+  if (prob >= 40) return 'mid';
+  return 'low';
+}
+
+function syncBtnClass() {
+  if (!isGitHubConfigured(state.sync)) return 'icon-btn';
+  if (state.syncStatus === 'syncing') return 'icon-btn sync-dot syncing';
+  if (state.syncStatus === 'error') return 'icon-btn sync-dot error';
+  if (state.sync.lastSyncAt) return 'icon-btn sync-dot synced';
+  return 'icon-btn sync-dot';
+}
+
+function renderBottomNav(active) {
+  const pendingDue = getDueFears().length;
+  return `
+<div class="bottom-nav-wrap">
+  <nav class="bottom-nav" aria-label="Основная навигация">
+    <button type="button" class="nav-item${active === 'home' ? ' active' : ''}" data-nav="home">
+      ${icon('sun', 18)}
+      <span>Сегодня</span>
+    </button>
+    <button type="button" class="nav-item${active === 'evening' ? ' active' : ''}" data-nav="evening">
+      ${icon('moon', 18)}
+      <span>Вечер</span>
+      ${pendingDue > 0 ? '<span class="nav-dot" aria-label="Есть записи для проверки"></span>' : ''}
+    </button>
+    <button type="button" class="nav-item${active === 'path' ? ' active' : ''}" data-nav="path">
+      ${icon('path', 18)}
+      <span>Мой путь</span>
+    </button>
+  </nav>
+</div>`;
+}
+
+function getDueFears() {
+  const now = Date.now();
+  return state.data.fears
+    .filter((f) => f.status === 'pending' && Number(f.checkAt || 0) <= now)
+    .sort((a, b) => Number(a.checkAt || 0) - Number(b.checkAt || 0));
+}
+
+function getUpcomingFears() {
+  const now = Date.now();
+  return state.data.fears
+    .filter((f) => f.status === 'pending' && Number(f.checkAt || 0) > now)
+    .sort((a, b) => Number(a.checkAt || 0) - Number(b.checkAt || 0));
+}
+
+function getLatestInsight() {
+  const dismissed = state.data.profile.dismissedInsightId;
+  return state.data.fears.find((f) => f.status === 'no' && f.id !== dismissed) || null;
+}
+
+/* ---------- Screens ---------- */
+
+function renderOnboarding() {
+  setTheme('home');
+  const step = state.onboardingStep;
+  const dots = [0, 1, 2]
+    .map((i) => `<span class="step-dot${i === step ? ' active' : i < step ? ' done' : ''}"></span>`)
+    .join('');
+
+  let body = '';
+  if (step === 0) {
+    body = `
+      <div class="onboarding-center">
+        <div class="kosha-stage">
+          <div class="kosha-ring r2"></div>
+          <div class="kosha-ring r1"></div>
+          ${renderKoshaSvg({ mood: 'calm', size: 174 })}
+        </div>
+        <h1 class="display-title">Привет, я <span class="accent">Коша</span>.</h1>
+        <p class="subtitle">Я — твоя бенгальская кошка Москва. Когда станет тревожно, открой меня на минуту: не буду учить жить и говорить «всё будет хорошо», просто помогу выдохнуть и проверить страх фактами.</p>
+      </div>
+      <div class="flow-footer">
+        <button type="button" class="btn btn-primary btn-full" data-onb-next>Дальше</button>
+        <button type="button" class="btn btn-ghost btn-full" data-onb-finish>Пропустить</button>
+      </div>
+    `;
+  } else if (step === 1) {
+    const sampleDots = Array.from({ length: 10 }, (_, i) =>
+      `<span class="stat-dot${i === 9 ? ' yes' : ''}" aria-hidden="true"></span>`
+    ).join('');
+    body = `
+      <div class="onboarding-center">
+        <div class="card" style="width:100%;text-align:left;">
+          <div class="big-stat tabular">91%</div>
+          <p class="subtitle" style="margin-top:6px;">тревог так и не сбываются</p>
+          <div class="stat-dots">${sampleDots}</div>
+          <p class="small muted" style="margin:6px 0 0;">По данным исследования Penn State (2019), 9 из 10 страхов остаются только в голове. Дальше здесь будут твои собственные цифры — не чужие слова утешения.</p>
+        </div>
+        <h1 class="page-title mt-20">Тревога врёт. Проверь её.</h1>
+        <p class="subtitle">Никаких серий дней и чувства вины за пропуски. Записывай страх одной строкой — и проверяй позже.</p>
+      </div>
+      <div class="flow-footer">
+        <button type="button" class="btn btn-primary btn-full" data-onb-next>Хочу так</button>
+        <button type="button" class="btn btn-ghost btn-full" data-onb-prev>Назад</button>
+      </div>
+    `;
+  } else {
+    body = `
+      <div class="onboarding-center" style="align-items:stretch;text-align:left;width:100%;">
+        <div class="kosha-stage compact">
+          <div class="kosha-ring r1"></div>
+          ${renderKoshaSvg({ mood: 'happy', size: 136 })}
+        </div>
+        <h1 class="page-title center">Познакомимся?</h1>
+        <p class="subtitle center">Оба поля можно оставить как есть — всё меняется позже в настройках.</p>
+        <div class="card mt-16">
+          <div class="field">
+            <label for="onb-name">Как к тебе обращаться</label>
+            <input id="onb-name" class="input" type="text" placeholder="Например, Аня" value="${esc(state.data.profile.userName)}" maxlength="40">
+          </div>
+          <div class="field">
+            <label for="onb-time">Время вечернего разбора</label>
+            <input id="onb-time" class="input tabular" type="time" value="${esc(state.data.profile.eveningTime || '21:00')}">
+          </div>
+        </div>
+      </div>
+      <div class="flow-footer">
+        <button type="button" class="btn btn-primary btn-full" data-onb-finish>Начать с Кошей</button>
+        <button type="button" class="btn btn-ghost btn-full" data-onb-prev>Назад</button>
+      </div>
+    `;
+  }
+
+  return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <div class="step-dots">${dots}</div>
+    <span class="topbar-meta">Москва рядом</span>
+  </div>
+  <div class="onboarding-card">${body}</div>
+</main>`;
+}
+
+function renderHome() {
+  setTheme('home');
+  const bfDone = countCompletedButterflies(state.data.butterflies);
+  const pendingAll = state.data.fears.filter((f) => f.status === 'pending').length;
+  const dueCount = getDueFears().length;
+  const todayCapsule = state.data.capsules.find((c) => c.dateKey === dateKey());
+  const insight = getLatestInsight();
+  const name = (state.data.profile.userName || '').trim();
+  const koshaMood = state.koshaMoodTemp || 'calm';
+
+  const subtitle = name
+    ? `Я рядом, ${esc(name)}. Москва тихо мурчит и никуда не торопит.`
+    : 'Я рядом, когда тревожно. Москва тихо мурчит и не торопит.';
+
+  return `
+<main class="screen">
+  <header class="topbar">
+    <span class="topbar-meta">${esc(formatTodayRu())}</span>
+    <div class="topbar-actions">
+      <button type="button" class="${syncBtnClass()}" data-nav="settings" data-sync-indicator aria-label="Настройки и синхронизация GitHub">
+        ${isGitHubConfigured(state.sync) ? icon('cloud', 18) : icon('settings', 18)}
+      </button>
+    </div>
+  </header>
+
+  <div>
+    <h1 class="display-title">Привет, я <span class="accent">Коша</span>.</h1>
+    <p class="subtitle">${subtitle}</p>
+  </div>
+
+  <div class="kosha-stage">
+    <div class="kosha-ring r2"></div>
+    <div class="kosha-ring r1"></div>
+    ${renderButterfliesOrbit(bfDone, 108)}
+    <button type="button" class="kosha-tap" data-pet-kosha aria-label="Погладить Кошу Москву">
+      ${renderKoshaSvg({ mood: koshaMood, size: 164 })}
+    </button>
+  </div>
+
+  ${state.koshaPhrase ? `<div class="kosha-speech">${esc(state.koshaPhrase)}</div>` : ''}
+
+  <div class="home-cta-row">
+    <button type="button" class="btn btn-primary" data-start-fear>
+      <span>Мне тревожно</span>
+    </button>
+    <button type="button" class="butterfly-chip tabular" data-nav="butterflies" aria-label="Твои бабочки: ${bfDone} из 10">
+      ${renderButterflyIcon(bfDone > 0 ? '#A9C2A1' : '#CFC5B8', 22)}
+      <span>${bfDone}/10</span>
+    </button>
+  </div>
+
+  <div class="quick-grid">
+    <button type="button" class="quick-tile" data-start-wave>
+      <span class="quick-tile-icon wave">${icon('wave', 17)}</span>
+      <span class="quick-tile-title">Волна</span>
+      <span class="quick-tile-sub">Переждать пик</span>
+    </button>
+    <button type="button" class="quick-tile" data-nav="capsule">
+      <span class="quick-tile-icon capsule">${icon('mail', 16)}</span>
+      <span class="quick-tile-title">Капсула</span>
+      <span class="quick-tile-sub">${todayCapsule ? 'Сохранена' : 'Как ты сегодня'}</span>
+    </button>
+    <button type="button" class="quick-tile" data-nav="evening">
+      <span class="quick-tile-icon evening">${icon('moon', 16)}</span>
+      <span class="quick-tile-title">Вечер</span>
+      <span class="quick-tile-sub tabular">${
+        dueCount > 0
+          ? `${dueCount} к проверке`
+          : pendingAll > 0
+            ? `${pendingAll} ждёт ${esc(state.data.profile.eveningTime || '21:00')}`
+            : esc(state.data.profile.eveningTime || '21:00')
+      }</span>
+    </button>
+  </div>
+
+  ${insight ? `
+  <div class="insight-card">
+    <span class="insight-badge">${icon('check', 15)}</span>
+    <div class="insight-body">
+      <div class="insight-meta">${esc(formatRelativeDays(insight.createdAt))} · Не сбылось</div>
+      <div>Ты боялась: «${esc(insight.text)}»</div>
+    </div>
+    <button type="button" class="insight-close" data-dismiss-insight="${esc(insight.id)}" aria-label="Скрыть напоминание">
+      ${icon('close', 16)}
+    </button>
+  </div>` : ''}
+</main>
+${renderBottomNav('home')}`;
+}
+
+function renderFearFlow() {
+  setTheme('home');
+  const d = state.fearDraft;
+  const dots = [1, 2, 3]
+    .map((i) => `<span class="step-dot${i === d.step ? ' active' : i < d.step ? ' done' : ''}"></span>`)
+    .join('');
+
+  if (d.step === 1) {
+    const mood = d.anxietyBefore >= 7 ? 'worried' : d.anxietyBefore >= 4 ? 'listening' : 'calm';
+    const segs = Array.from({ length: 10 }, (_, i) => {
+      const val = i + 1;
+      const active = val <= d.anxietyBefore;
+      return `<button type="button" class="meter-seg${active ? ` active ${scoreTone(d.anxietyBefore)}` : ''}" data-fear-score="${val}" aria-label="Уровень тревоги ${val} из 10"></button>`;
+    }).join('');
+    return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-nav="home" aria-label="Закрыть разбор">${icon('close', 18)}</button>
+    <div class="step-dots">${dots}</div>
+    <span style="width:40px"></span>
+  </div>
+  <h1 class="page-title">Насколько тревожно прямо сейчас?</h1>
+  <p class="subtitle">Оцени как получится — здесь нет правильной цифры.</p>
+
+  <div class="kosha-stage compact">
+    <div class="kosha-ring r1"></div>
+    ${renderKoshaSvg({ mood, size: 142 })}
+  </div>
+
+  <div class="stepper-row">
+    <button type="button" class="stepper-btn" data-fear-step-delta="-1" aria-label="Уменьшить">${icon('minus', 20)}</button>
+    <div class="stepper-value tabular" id="fear-score-value">${d.anxietyBefore}</div>
+    <button type="button" class="stepper-btn" data-fear-step-delta="1" aria-label="Увеличить">${icon('plus', 20)}</button>
+  </div>
+  <div class="stepper-caption" id="fear-score-caption">${esc(anxietyCaption(d.anxietyBefore))}</div>
+  <div class="meter-segments" id="fear-meter">${segs}</div>
+  <div class="meter-legend"><span>1 — спокойно</span><span>10 — сильнее некуда</span></div>
+
+  ${d.anxietyBefore >= 7 ? `
+  <div class="center mt-16">
+    <button type="button" class="link-inline" data-jump-wave>Слишком сильно для текста? Сначала переждать волну →</button>
+  </div>` : ''}
+
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-fear-goto="2">Дальше</button>
+  </div>
+</main>`;
+  }
+
+  if (d.step === 2) {
+    const progress = Math.min(1, (d.text || '').trim().length / 36);
+    const hasSpeech = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
+    return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-fear-goto="1" aria-label="Назад">${icon('back', 18)}</button>
+    <div class="step-dots">${dots}</div>
+    <span class="topbar-meta tabular">${d.anxietyBefore}/10</span>
+  </div>
+  <h1 class="page-title">Чего ты боишься? Одной строкой.</h1>
+  <p class="subtitle">Тридцать секунд — и можно закрыть приложение.</p>
+
+  <div id="tangle-container">${renderTangledThreadSvg(progress)}</div>
+
+  <div class="field">
+    <label for="fear-text-input">Твоя мысль</label>
+    <textarea id="fear-text-input" class="textarea" rows="3" placeholder="Например: отчёт не понравится, или я всех подведу" maxlength="240">${esc(d.text)}</textarea>
+  </div>
+
+  ${hasSpeech ? `
+  <button type="button" class="voice-btn" id="voice-input-btn" data-voice-toggle>
+    ${icon('mic', 17)}
+    <span>Сказать голосом</span>
+  </button>` : ''}
+
+  <div class="chip-wrap mt-12">
+    ${FEAR_HINTS.map((h) => `<button type="button" class="chip soft" data-fear-hint="${esc(h)}">${esc(h)}</button>`).join('')}
+  </div>
+
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" id="fear-next-2" data-fear-goto="3" ${d.text.trim() ? '' : 'disabled'}>Дальше</button>
+  </div>
+</main>`;
+  }
+
+  if (d.step === 3) {
+    const tone = probTone(d.probability);
+    const probClass = tone === 'high' ? '' : tone;
+    return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-fear-goto="2" aria-label="Назад">${icon('back', 18)}</button>
+    <div class="step-dots">${dots}</div>
+    <span style="width:40px"></span>
+  </div>
+  <h1 class="page-title">Насколько ты уверена, что это случится?</h1>
+  <p class="subtitle">«${esc(d.text.trim())}»</p>
+
+  <div class="prob-readout">
+    <div class="prob-num tabular ${probClass}" id="prob-num">${d.probability}%</div>
+    <div class="prob-sub">уверенности прямо сейчас</div>
+  </div>
+
+  <input id="prob-slider" class="range-slider" type="range" min="0" max="100" step="5" value="${d.probability}" aria-label="Вероятность события в процентах">
+  <div class="meter-legend" style="max-width:100%;"><span>не случится</span><span>точно случится</span></div>
+
+  <div class="mt-20">
+    <div class="small muted" style="margin-bottom:8px;font-weight:500;">Когда ты это узнаешь?</div>
+    <div class="chip-wrap">
+      ${HORIZON_OPTIONS.map((opt) => `
+        <button type="button" class="chip${d.horizon === opt.id ? ' selected' : ''}" data-fear-horizon="${opt.id}">${esc(opt.label)}</button>
+      `).join('')}
+    </div>
+  </div>
+
+  <details class="details-box"${d.planIfWorst ? ' open' : ''}>
+    <summary>
+      <span>Если всё же случится — как справлюсь (необязательно)</span>
+      ${icon('chevronDown', 16)}
+    </summary>
+    <textarea id="fear-plan-input" class="textarea" rows="2" placeholder="Один спокойный шаг: что сделаю, если подтвердится" maxlength="240">${esc(d.planIfWorst)}</textarea>
+  </details>
+
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-fear-save>Записать и отпустить</button>
+  </div>
+</main>`;
+  }
+
+  // Step 4: saved confirmation
+  const horizonLabel = HORIZON_OPTIONS.find((h) => h.id === d.horizon)?.label.toLowerCase() || 'позже';
+  return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <span style="width:40px"></span>
+    <span class="topbar-meta">Сохранено</span>
+    <span style="width:40px"></span>
+  </div>
+  <div class="onboarding-center">
+    <div class="kosha-stage compact">
+      <div class="kosha-ring r1"></div>
+      ${renderKoshaSvg({ mood: 'calm', size: 150 })}
+    </div>
+    <h1 class="page-title">Мысль записана.</h1>
+    <p class="subtitle">Вернёмся к ней ${esc(horizonLabel)} и посмотрим на факты. Сейчас можно не носить её в голове.</p>
+    <div class="card mt-16" style="width:100%;text-align:left;">
+      <div class="small muted">Ставка тревоги</div>
+      <div class="fear-card-quote" style="margin:6px 0 8px;">«${esc(d.text.trim())}»</div>
+      <span class="prob-pill tabular ${probTone(d.probability)}">Тогда казалось: ${d.probability}%</span>
+    </div>
+  </div>
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-nav="home">Отпустить до проверки</button>
+    <button type="button" class="btn btn-secondary btn-full" data-jump-wave>Переждать волну сейчас</button>
+  </div>
+</main>`;
+}
+
+function renderWaveFlow() {
+  setTheme('wave');
+  const w = state.waveDraft;
+
+  if (w.step === 1) {
+    return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-nav="home" aria-label="Закрыть волну">${icon('close', 18)}</button>
+    <span class="topbar-meta">Волна</span>
+    <span style="width:40px"></span>
+  </div>
+
+  <div class="kosha-stage compact">
+    <div class="kosha-ring r2"></div>
+    <div class="kosha-ring r1"></div>
+    ${renderKoshaSvg({ mood: 'breathing', size: 140 })}
+  </div>
+
+  <h1 class="page-title center">Где ты сейчас чувствуешь тревогу?</h1>
+  <p class="subtitle center">Не мысль. Ощущение в теле.</p>
+
+  <div class="chip-wrap mt-16" style="justify-content:center;">
+    ${BODY_PARTS.map((p) => {
+      const sel = w.bodyParts.includes(p.id);
+      return `<button type="button" class="chip${sel ? ' selected' : ''}" data-wave-body="${p.id}">${esc(p.label)}</button>`;
+    }).join('')}
+  </div>
+
+  <div class="field mt-20">
+    <div class="row-between">
+      <label>Сила волны сейчас</label>
+      <span class="small tabular" id="wave-before-val" style="font-weight:600;">${w.beforeScore} из 10</span>
+    </div>
+    <input id="wave-before-slider" class="range-slider" type="range" min="1" max="10" step="1" value="${w.beforeScore}" style="background:linear-gradient(90deg, var(--sage) 0%, var(--slate) 50%, var(--terracotta) 100%);">
+  </div>
+
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-wave-start-practice>Переждать волну</button>
+    <button type="button" class="btn btn-ghost btn-full" data-wave-skip-body>Пропустить отметку тела</button>
+  </div>
+</main>`;
+  }
+
+  if (w.step === 2) {
+    const mins = Math.floor(w.durationSec / 60);
+    const secs = String(w.durationSec % 60).padStart(2, '0');
+    const cycleSec = w.breathMode === 'sigh' ? '9s' : '14s';
+    let practiceBody = '';
+
+    if (w.practice === 'breath') {
+      practiceBody = `
+        <div class="chip-wrap" style="justify-content:center;">
+          <button type="button" class="chip${w.breathMode === 'sigh' ? ' selected' : ''}" data-breath-mode="sigh">Двойной вдох и выдох</button>
+          <button type="button" class="chip${w.breathMode === 'calm446' ? ' selected' : ''}" data-breath-mode="calm446">Ритм 4–4–6</button>
+        </div>
+
+        <div class="kosha-stage" style="--breath-cycle:${cycleSec};">
+          <div class="kosha-ring r2${w.breathActive ? ' breathing' : ''}"></div>
+          <div class="kosha-ring r1${w.breathActive ? ' breathing' : ''}"></div>
+          ${renderKoshaSvg({ mood: w.breathActive ? 'breathing' : 'calm', size: 158 })}
+        </div>
+
+        <div class="breath-phase-label" id="breath-phase">${esc(w.phaseLabel)}</div>
+        <div class="breath-timer tabular" id="wave-elapsed">Время с волной: ${mins}:${secs}</div>
+
+        <div class="home-cta-row mt-16" style="margin-bottom:4px;">
+          <button type="button" class="btn btn-primary" data-breath-toggle>
+            ${w.breathActive ? 'Пауза' : 'Дышать с Кошей'}
+          </button>
+          <button type="button" class="icon-btn" data-purr-toggle aria-label="${w.purrOn ? 'Выключить мурчание' : 'Включить тихое мурчание'}">
+            ${w.purrOn ? icon('volumeOn', 18) : icon('volumeOff', 18)}
+          </button>
+        </div>
+      `;
+    } else if (w.practice === 'grid') {
+      practiceBody = `
+        <div class="card mt-12">
+          <div class="row-between">
+            <span class="small muted">Нажимай по порядку</span>
+            <span class="small tabular" style="font-weight:600;">${w.gridDone ? 'Готово' : `Следующее: ${w.gridNext}`}</span>
+          </div>
+          <div class="schulte-grid">
+            ${w.gridNumbers.map((num) => {
+              const done = num < w.gridNext;
+              const wrong = w.gridWrong === num;
+              return `<button type="button" class="schulte-cell tabular${done ? ' done' : ''}${wrong ? ' wrong' : ''}" data-grid-num="${num}" ${done ? 'disabled' : ''}>${num}</button>`;
+            }).join('')}
+          </div>
+          <div class="row-between">
+            <span class="tiny muted tabular" id="wave-elapsed">Время с волной: ${mins}:${secs}</span>
+            <button type="button" class="btn-ghost" data-grid-reset style="min-height:36px;padding:4px 10px;">
+              ${icon('refresh', 14)} Перемешать
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      const groundItems = [
+        '5 вещей, которые я вижу вокруг',
+        '4 ощущения на коже (одежда, опора, воздух)',
+        '3 звука, которые слышно прямо сейчас',
+        '2 запаха (или просто вдохни воздух)',
+        '1 медленный глоток воды или выдох',
+      ];
+      practiceBody = `
+        <div class="stone-stage">
+          <div class="stone-ripple${w.stoneHolding ? ' active' : ''}"></div>
+          <button type="button" class="stone-btn${w.stoneHolding ? ' holding' : ''}" id="stone-hold-btn">
+            <span id="stone-label">${w.stoneHolding ? `Держу · ${w.stoneSeconds}с` : 'Зажми камень'}</span>
+          </button>
+          <p class="small muted center mt-12" style="max-width:260px;">Удерживай камень пальцем, пока волна не станет чуть мягче. <span class="tabular" id="wave-elapsed">${mins}:${secs}</span></p>
+        </div>
+        <div class="ground-list">
+          ${groundItems.map((txt, idx) => `
+            <button type="button" class="ground-item${w.groundChecks[idx] ? ' checked' : ''}" data-ground-check="${idx}">
+              <span class="check-box">${icon('check', 13)}</span>
+              <span>${esc(txt)}</span>
+            </button>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-wave-back-1 aria-label="Назад">${icon('back', 18)}</button>
+    <span class="topbar-meta tabular">Было ${w.beforeScore}</span>
+    <button type="button" class="icon-btn" data-nav="home" aria-label="Выйти на главную">${icon('close', 18)}</button>
+  </div>
+
+  <div class="segmented three" style="margin-top:4px;">
+    <button type="button" class="seg-btn${w.practice === 'breath' ? ' active' : ''}" data-wave-practice="breath">Дыхание</button>
+    <button type="button" class="seg-btn${w.practice === 'grid' ? ' active' : ''}" data-wave-practice="grid">Сетка 4×4</button>
+    <button type="button" class="seg-btn${w.practice === 'stone' ? ' active' : ''}" data-wave-practice="stone">Камень</button>
+  </div>
+
+  ${practiceBody}
+
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-wave-goto-after>Оценить, как сейчас</button>
+  </div>
+</main>`;
+  }
+
+  if (w.step === 3) {
+    return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-wave-back-2 aria-label="Назад">${icon('back', 18)}</button>
+    <span class="topbar-meta">Как сейчас</span>
+    <span style="width:40px"></span>
+  </div>
+  <div class="kosha-stage compact">
+    <div class="kosha-ring r1"></div>
+    ${renderKoshaSvg({ mood: 'calm', size: 142 })}
+  </div>
+  <h1 class="page-title center">Насколько волна ощущается сейчас?</h1>
+  <div class="stepper-row">
+    <button type="button" class="stepper-btn" data-wave-after-delta="-1" aria-label="Меньше">${icon('minus', 20)}</button>
+    <div class="stepper-value tabular" id="wave-after-val">${w.afterScore}</div>
+    <button type="button" class="stepper-btn" data-wave-after-delta="1" aria-label="Больше">${icon('plus', 20)}</button>
+  </div>
+  <div class="stepper-caption">${esc(anxietyCaption(w.afterScore))} · было ${w.beforeScore}</div>
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-wave-finish>Посмотреть итог</button>
+  </div>
+</main>`;
+  }
+
+  // Step 4: summary
+  const diff = w.beforeScore - w.afterScore;
+  const mins = Math.max(1, Math.round((w.durationSec || 60) / 60));
+  const message =
+    diff > 0
+      ? `Прошло около ${mins} мин. Ты ничего не исправляла и ничего не решала — волна спала сама.`
+      : `Прошло около ${mins} мин. Волна не всегда уходит сразу, но ты выдержала её без бегства. Можно отдохнуть или сделать ещё один цикл.`;
+  return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <span style="width:40px"></span>
+    <span class="topbar-meta">${diff > 0 ? 'Волна прошла' : 'Ты справилась'}</span>
+    <span style="width:40px"></span>
+  </div>
+  <div class="kosha-stage">
+    <div class="kosha-ring r2"></div>
+    <div class="kosha-ring r1"></div>
+    ${renderKoshaSvg({ mood: diff > 0 ? 'happy' : 'calm', size: 158 })}
+  </div>
+  <div class="center">
+    <h1 class="display-title tabular">Было ${w.beforeScore}.<br>Стало ${w.afterScore}.</h1>
+    <p class="subtitle" style="max-width:30ch;margin:12px auto 0;">${esc(message)}</p>
+  </div>
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-nav="home">Хорошо</button>
+    <button type="button" class="btn btn-ghost btn-full" data-start-wave>Побуду в волне ещё</button>
+  </div>
+</main>`;
+}
+
+function renderButterflies() {
+  setTheme('home');
+  const bfDone = countCompletedButterflies(state.data.butterflies);
+  const task = BUTTERFLY_TASKS.find((t) => t.id === state.butterflySelected) || BUTTERFLY_TASKS[0];
+  const entry = state.data.butterflies[String(task.id)] || { checks: [false, false] };
+  const isCompleted = Boolean(entry.checks?.[0] && entry.checks?.[1]);
+  const celebrating = state.butterflyCelebration === task.id;
+  const remaining = Math.max(0, 10 - bfDone);
+
+  return `
+<main class="screen">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-nav="home" aria-label="Назад">${icon('back', 18)}</button>
+    <span class="topbar-meta tabular">${bfDone} из 10</span>
+    <span style="width:40px"></span>
+  </div>
+
+  <h1 class="page-title center">Твои бабочки</h1>
+  <p class="subtitle center">Тихие шаги без сроков и штрафов. За каждый выполненный шаг вокруг Коши появляется новая бабочка.</p>
+
+  <div class="kosha-stage compact" style="height:212px;">
+    <div class="kosha-ring r2"></div>
+    <div class="kosha-ring r1"></div>
+    ${renderButterfliesOrbit(bfDone, 96)}
+    ${renderKoshaSvg({ mood: celebrating ? 'happy' : 'calm', size: 128 })}
+  </div>
+
+  <div class="card">
+    ${celebrating ? `
+      <div class="center" style="padding:10px 0;">
+        <div style="width:42px;height:42px;border-radius:50%;background:var(--sage-soft);color:var(--sage);display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px;">
+          ${icon('check', 22)}
+        </div>
+        <h2 class="section-title">Ещё одна бабочка.</h2>
+        <p class="subtitle">Она уже летает вокруг Коши. ${remaining > 0 ? `Осталось ${remaining}.` : 'Все 10 собраны!'}</p>
+        <button type="button" class="btn btn-secondary mt-12" data-bf-dismiss-celeb>Дальше</button>
+      </div>
+    ` : `
+      <div class="center" style="margin-bottom:12px;">
+        ${renderButterflyIcon(task.color, 34)}
+        <div class="tiny muted tabular mt-8" style="font-weight:600;">Бабочка ${task.id} из 10</div>
+        <h2 class="section-title mt-8">${esc(task.title)}</h2>
+        <p class="small muted" style="margin:4px 0 0;">${esc(task.subtitle)}</p>
+      </div>
+      ${task.steps.map((stepTxt, idx) => {
+        const checked = Boolean(entry.checks?.[idx]);
+        return `
+          <button type="button" class="bf-step${checked ? ' checked' : ''}" data-bf-toggle="${task.id}:${idx}">
+            <span class="check-box">${icon('check', 13)}</span>
+            <span>${esc(stepTxt)}</span>
+          </button>`;
+      }).join('')}
+      ${isCompleted ? `<div class="tiny center mt-12" style="color:var(--sage);font-weight:600;">Эта бабочка уже рядом с Москвой</div>` : ''}
+    `}
+  </div>
+
+  <div class="bf-strip" aria-label="Выбор бабочки">
+    ${BUTTERFLY_TASKS.map((t) => {
+      const e = state.data.butterflies[String(t.id)];
+      const done = Boolean(e && e.checks?.[0] && e.checks?.[1]);
+      return `
+        <button type="button" class="bf-pill${t.id === task.id ? ' active' : ''}${done ? ' done' : ''}" data-bf-select="${t.id}">
+          ${renderButterflyIcon(done ? t.color : '#CFC5B8', 18)}
+          <span class="tabular">${t.id}</span>
+        </button>`;
+    }).join('')}
+  </div>
+</main>
+${renderBottomNav('home')}`;
+}
+
+function renderCapsule() {
+  setTheme('home');
+  const todayKey = dateKey();
+  const existing = state.data.capsules.find((c) => c.dateKey === todayKey);
+  const mood = state.capsuleDraft.mood;
+  return `
+<main class="screen no-nav">
+  <div class="topbar">
+    <button type="button" class="icon-btn" data-nav="home" aria-label="Назад">${icon('back', 18)}</button>
+    <span class="topbar-meta">Капсула дня</span>
+    <span style="width:40px"></span>
+  </div>
+  <h1 class="page-title">Как проходит этот день?</h1>
+  <p class="subtitle">Одно слово и, если хочется, короткая заметка — просто чтобы замечать фон.</p>
+
+  <div class="chip-wrap mt-16">
+    ${CAPSULE_MOODS.map((m) => `
+      <button type="button" class="chip${mood === m.id ? ' selected' : ''}" data-capsule-mood="${m.id}">${esc(m.label)}</button>
+    `).join('')}
+  </div>
+
+  <div class="field mt-16">
+    <label for="capsule-note">Пара слов для себя (необязательно)</label>
+    <textarea id="capsule-note" class="textarea" rows="3" placeholder="Что сегодня поддерживало или забирало силы" maxlength="320">${esc(state.capsuleDraft.note)}</textarea>
+  </div>
+
+  ${existing ? `
+    <div class="card mt-16" style="background:var(--surface-soft);">
+      <div class="tiny muted">Сегодня уже записано</div>
+      <div class="small mt-8">${esc(CAPSULE_MOODS.find((m) => m.id === existing.mood)?.label || existing.mood)}${existing.note ? `: «${esc(existing.note)}»` : ''}</div>
+    </div>` : ''}
+
+  <div class="flow-footer">
+    <button type="button" class="btn btn-primary btn-full" data-capsule-save>Сохранить капсулу</button>
+  </div>
+</main>`;
+}
+
+function renderEvening() {
+  setTheme('evening');
+  const due = getDueFears();
+  const upcoming = getUpcomingFears();
+  const bfDone = countCompletedButterflies(state.data.butterflies);
+  const eveningTime = state.data.profile.eveningTime || '21:00';
+
+  let content = '';
+  if (state.eveningTab === 'checks') {
+    if (due.length === 0) {
+      content = `
+        <div class="card center" style="position:relative;overflow:hidden;padding:24px 18px;">
+          <div class="kosha-stage compact" style="margin-top:0;">
+            <div class="kosha-ring r1"></div>
+            ${renderButterfliesOrbit(bfDone, 84)}
+            ${renderKoshaSvg({ mood: 'sleeping', size: 138 })}
+          </div>
+          <h2 class="section-title">Всё разобрано</h2>
+          <p class="subtitle">На сегодня всё. Можно отдыхать — Коша посторожит.</p>
+        </div>
+
+        ${upcoming.length > 0 ? `
+          <details class="details-box mt-16">
+            <summary>
+              <span>Ещё в ожидании (${upcoming.length})</span>
+              ${icon('chevronDown', 16)}
+            </summary>
+            <div class="stack-md">
+              ${upcoming.map((f) => renderFearCheckCard(f, { early: true })).join('')}
+            </div>
+          </details>
+        ` : ''}
+      `;
+    } else {
+      content = `
+        <div class="stack-md">
+          ${due.map((f) => renderFearCheckCard(f)).join('')}
+        </div>
+        ${upcoming.length > 0 ? `
+          <details class="details-box mt-16">
+            <summary>
+              <span>Будут ждать позже (${upcoming.length})</span>
+              ${icon('chevronDown', 16)}
+            </summary>
+            <div class="stack-md">
+              ${upcoming.map((f) => renderFearCheckCard(f, { early: true })).join('')}
+            </div>
+          </details>
+        ` : ''}
+      `;
+    }
+  } else {
+    content = `
+      <div class="card">
+        <h2 class="section-title">Выгрузить вечер из головы</h2>
+        <p class="subtitle">Если что-то осталось крутиться — оставь это здесь до завтра.</p>
+        <div class="chip-wrap mt-12">
+          ${CAPSULE_MOODS.map((m) => `
+            <button type="button" class="chip${state.eveningNoteMood === m.id ? ' selected' : ''}" data-evening-mood="${m.id}">${esc(m.label)}</button>
+          `).join('')}
+        </div>
+        <div class="field mt-12">
+          <label for="evening-note-input">Мысль на ночь</label>
+          <textarea id="evening-note-input" class="textarea" rows="3" placeholder="Не нужно решать — просто оставить на бумаге" maxlength="320">${esc(state.eveningNoteText)}</textarea>
+        </div>
+        <button type="button" class="btn btn-primary btn-full mt-12" data-evening-note-save>Оставить до утра</button>
+      </div>
+    `;
+  }
+
+  return `
+<main class="screen">
+  <header class="topbar">
+    <span class="topbar-meta tabular">Вечер · ${esc(eveningTime)}</span>
+    <button type="button" class="${syncBtnClass()}" data-nav="settings" data-sync-indicator aria-label="Настройки и синхронизация">
+      ${isGitHubConfigured(state.sync) ? icon('cloud', 18) : icon('settings', 18)}
+    </button>
+  </header>
+
+  <div>
+    <h1 class="page-title">${due.length === 0 && state.eveningTab === 'checks' ? 'Закроем день' : 'А что было на деле?'}</h1>
+    <p class="subtitle">${
+      due.length > 0
+        ? 'Подошёл срок проверить записи — без оценок, просто по факту.'
+        : 'Сегодня нечего срочно разбирать. Это тоже хороший день.'
+    }</p>
+  </div>
+
+  <div class="segmented">
+    <button type="button" class="seg-btn${state.eveningTab === 'feeling' ? ' active' : ''}" data-evening-tab="feeling">Что чувствуешь</button>
+    <button type="button" class="seg-btn${state.eveningTab === 'checks' ? ' active' : ''}" data-evening-tab="checks">
+      <span>Что случилось</span>
+      <span class="seg-count tabular">${due.length}</span>
+    </button>
+  </div>
+
+  ${content}
+</main>
+${renderBottomNav('evening')}`;
+}
+
+function renderFearCheckCard(f, { early = false } = {}) {
+  const tone = probTone(f.probability);
+  const noteVal = state.outcomeNotes[f.id] || '';
+  return `
+<div class="card" style="${early ? 'padding:14px;background:var(--surface-solid);' : ''}">
+  <div class="row-between">
+    <span class="tiny muted">${early ? 'Записано раньше' : `Тебя пугало · ${esc(formatRelativeDays(f.createdAt))}`}</span>
+    <span class="prob-pill tabular ${tone}">Прогноз: ${f.probability}%</span>
+  </div>
+  <div class="fear-card-quote">«${esc(f.text)}»</div>
+  <div class="small muted" style="font-weight:500;">Это случилось?</div>
+  <div class="verdict-row">
+    <button type="button" class="verdict-btn no" data-verdict="${esc(f.id)}:no">Нет</button>
+    <button type="button" class="verdict-btn partial" data-verdict="${esc(f.id)}:partial">Частично</button>
+    <button type="button" class="verdict-btn yes" data-verdict="${esc(f.id)}:yes">Да</button>
+  </div>
+  <input class="input mt-8" style="padding:10px 13px;font-size:16px;" type="text" placeholder="Как было на деле? (необязательно)" value="${esc(noteVal)}" data-outcome-note="${esc(f.id)}">
+</div>`;
+}
+
+function renderPath() {
+  setTheme('home');
+  const stats = computeRealityStats(state.data.fears);
+  const waveStats = computeWaveStats(state.data.waves);
+  const bodyMap = computeBodyMap(state.data.waves);
+  const maxBody = Math.max(1, ...bodyMap.map((b) => b.count));
+  const usePersonal = stats.totalChecked >= 1;
+
+  const filteredFears = state.data.fears.filter((f) => {
+    if (state.pathFilter === 'all') return true;
+    return f.status === state.pathFilter;
+  });
+
+  const dotsHtml = usePersonal
+    ? state.data.fears
+        .filter((f) => f.status !== 'pending')
+        .slice(0, 20)
+        .map((f) => `<span class="stat-dot${f.status === 'yes' ? ' yes' : f.status === 'partial' ? ' partial' : ''}" title="${esc(f.text)}"></span>`)
+        .join('')
+    : Array.from({ length: 10 }, (_, i) => `<span class="stat-dot${i === 9 ? ' yes' : ''}"></span>`).join('');
+
+  return `
+<main class="screen">
+  <header class="topbar">
+    <span class="topbar-meta">Личные цифры</span>
+    <button type="button" class="${syncBtnClass()}" data-nav="settings" data-sync-indicator aria-label="Настройки и синхронизация">
+      ${isGitHubConfigured(state.sync) ? icon('cloud', 18) : icon('settings', 18)}
+    </button>
+  </header>
+
+  <h1 class="page-title">Мой путь</h1>
+  <p class="subtitle">Память запоминает попадания тревоги, а не промахи. Здесь видна настоящая картина.</p>
+
+  <div class="card mt-16">
+    <div class="row-between">
+      <div class="big-stat tabular">${stats.notHappenedPct}%</div>
+      ${renderKoshaSvg({ mood: 'calm', size: 78 })}
+    </div>
+    <p class="subtitle">${
+      usePersonal
+        ? `твоих проверенных страхов не сбылись (${stats.noCount} из ${stats.totalChecked})`
+        : 'тревог не сбываются (исследование Penn State) — дальше здесь будут твои цифры'
+    }</p>
+    <div class="stat-dots">${dotsHtml}</div>
+    ${
+      usePersonal
+        ? `<div class="small muted tabular">Средняя тревожная уверенность была ${stats.avgProb}% · частично: ${stats.partialCount} · сбылось: ${stats.yesCount}</div>`
+        : `<div class="small muted">Проверь первую запись в «Вечере», чтобы начать личную статистику.</div>`
+    }
+  </div>
+
+  <div class="card">
+    <h2 class="section-title">Спад волны</h2>
+    ${
+      waveStats.count > 0
+        ? `
+      <div class="wave-compare">
+        <span class="big-stat tabular" style="font-size:38px;">${waveStats.avgBefore} → ${waveStats.avgAfter}</span>
+      </div>
+      <p class="small muted center" style="margin:0;">Среднее за ${waveStats.count} ${pluralWaves(waveStats.count)} · около ${Math.max(1, Math.round(waveStats.avgDurationSec / 60))} мин</p>
+    `
+        : `<p class="small muted mt-8" style="margin-bottom:0;">Пока не было отмеченных волн. Когда накроет — открой «Волну» на главном экране.</p>`
+    }
+  </div>
+
+  <div class="card">
+    <h2 class="section-title">Карта тела</h2>
+    ${
+      bodyMap.some((b) => b.count > 0)
+        ? `<div class="mt-12">${bodyMap
+            .filter((b) => b.count > 0)
+            .map(
+              (b) => `
+          <div class="bar-row">
+            <span>${esc(b.label)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.round((b.count / maxBody) * 100)}%"></div></div>
+            <span class="tiny muted tabular" style="text-align:right;">${b.count}</span>
+          </div>`
+            )
+            .join('')}</div>`
+        : `<p class="small muted mt-8" style="margin-bottom:0;">Когда отмечаешь ощущения в «Волне», здесь появляется карта, где чаще живёт тревога.</p>`
+    }
+  </div>
+
+  <div class="card">
+    <h2 class="section-title">Планы «Если… то я…»</h2>
+    <p class="small muted" style="margin:4px 0 10px;">Простые опорные шаги на случай, если тревога заговорит.</p>
+    <div>
+      ${state.data.plans
+        .map(
+          (p) => `
+        <div class="plan-item">
+          <div class="row-between" style="align-items:flex-start;">
+            <div style="flex:1;min-width:0;">
+              <div class="plan-trigger">${esc(p.trigger)}</div>
+              <div class="plan-action">${esc(p.action)}</div>
+            </div>
+            <button type="button" class="insight-close" data-plan-delete="${esc(p.id)}" aria-label="Удалить план">
+              ${icon('trash', 15)}
+            </button>
+          </div>
+        </div>`
+        )
+        .join('')}
+    </div>
+    <details class="details-box">
+      <summary>
+        <span>Добавить свой план</span>
+        ${icon('plus', 15)}
+      </summary>
+      <div class="field">
+        <label for="plan-trigger">Если…</label>
+        <input id="plan-trigger" class="input" type="text" placeholder="Например: перед важным звонком" value="${esc(state.newPlanTrigger)}" maxlength="120">
+      </div>
+      <div class="field">
+        <label for="plan-action">То я…</label>
+        <textarea id="plan-action" class="textarea" rows="2" placeholder="Сделаю три длинных выдоха и начну с первой фразы" maxlength="220">${esc(state.newPlanAction)}</textarea>
+      </div>
+      <button type="button" class="btn btn-secondary btn-full mt-12" data-plan-add>Сохранить план</button>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2 class="section-title">История записей</h2>
+    <div class="chip-wrap mt-12" style="margin-bottom:8px;">
+      ${[
+        { id: 'all', label: 'Все' },
+        { id: 'pending', label: 'Ждут' },
+        { id: 'no', label: 'Не сбылось' },
+        { id: 'partial', label: 'Частично' },
+        { id: 'yes', label: 'Сбылось' },
+      ]
+        .map(
+          (f) => `<button type="button" class="chip${state.pathFilter === f.id ? ' selected' : ''}" style="min-height:36px;padding:6px 12px;font-size:12.5px;" data-path-filter="${f.id}">${f.label}</button>`
+        )
+        .join('')}
+    </div>
+    ${
+      filteredFears.length === 0
+        ? `<div class="empty-note">Здесь пока пусто. Запиши первую тревогу на главном экране — и она появится тут.</div>`
+        : filteredFears
+            .map((f) => {
+              const statusLabels = {
+                pending: 'Ждёт проверки',
+                no: 'Не сбылось',
+                partial: 'Частично',
+                yes: 'Сбылось',
+              };
+              return `
+          <div class="history-item">
+            <div class="history-head">
+              <span>${esc(formatRelativeDays(f.createdAt))} · прогноз ${f.probability}%</span>
+              <span class="status-tag ${esc(f.status)}">${statusLabels[f.status] || 'Записано'}</span>
+            </div>
+            <div style="font-size:14.5px;line-height:1.4;">«${esc(f.text)}»</div>
+            ${f.outcomeNote ? `<div class="tiny muted">На деле: ${esc(f.outcomeNote)}</div>` : ''}
+            <div class="row-between" style="justify-content:flex-end;gap:4px;">
+              ${f.status === 'pending' ? `<button type="button" class="btn-ghost" style="min-height:34px;font-size:12.5px;" data-check-now="${esc(f.id)}">Проверить</button>` : ''}
+              <button type="button" class="btn-danger-ghost" data-fear-delete="${esc(f.id)}">Удалить</button>
+            </div>
+          </div>`;
+            })
+            .join('')
+    }
+  </div>
+</main>
+${renderBottomNav('path')}`;
+}
+
+function renderSettings() {
+  setTheme('home');
+  const configured = isGitHubConfigured(state.sync);
+  const lastSyncStr = state.sync.lastSyncAt
+    ? new Date(state.sync.lastSyncAt).toLocaleString('ru-RU', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'ещё не выполнялась';
+
+  let statusClass = 'sync-status-box';
+  let statusText = 'Синхронизация не подключена. Записи хранятся только на этом устройстве.';
+  if (configured) {
+    if (state.sync.lastSyncError) {
+      statusClass += ' err';
+      statusText = `Ошибка: ${state.sync.lastSyncError}`;
+    } else if (state.sync.lastSyncAt) {
+      statusClass += ' ok';
+      statusText = `Подключено к ${state.sync.ghRepo} · последняя синхронизация: ${lastSyncStr}`;
+    } else {
+      statusText = `Готово к подключению (${state.sync.ghRepo}). Нажмите «Проверить и синхронизировать».`;
+    }
+  }
+
+  return `
+<main class="screen no-nav">
+  <header class="topbar">
+    <button type="button" class="icon-btn" data-nav="home" aria-label="Назад">${icon('back', 18)}</button>
+    <span class="topbar-meta">Настройки</span>
+    <span style="width:40px"></span>
+  </header>
+
+  <h1 class="page-title">Коша и синхронизация</h1>
+  <p class="subtitle">Данные синхронизируются напрямую через ваш приватный репозиторий GitHub — без сторонних серверов.</p>
+
+  <div class="card mt-16">
+    <h2 class="section-title">Синхронизация GitHub</h2>
+    <div class="${statusClass} mt-12">${esc(statusText)}</div>
+
+    <div class="field">
+      <label for="gh-repo">Приватный репозиторий</label>
+      <input id="gh-repo" class="input" type="text" value="${esc(state.sync.ghRepo)}" placeholder="ilyamaksimov86-ai/kosha-data" autocapitalize="off" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="gh-path">Файл данных</label>
+      <input id="gh-path" class="input" type="text" value="${esc(state.sync.ghPath)}" placeholder="data.json" autocapitalize="off" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="gh-token">GitHub Token (Fine-grained PAT)</label>
+      <input id="gh-token" class="input" type="password" value="${esc(state.sync.ghToken)}" placeholder="github_pat_..." autocomplete="off">
+    </div>
+
+    <div class="stack-sm mt-16">
+      <button type="button" class="btn btn-primary btn-full" data-sync-connect>Проверить и синхронизировать</button>
+      ${configured ? `
+        <button type="button" class="btn btn-secondary btn-full" data-sync-pair>
+          ${icon('copy', 16)} Скопировать ссылку для телефона
+        </button>
+        <button type="button" class="btn btn-ghost btn-full" data-sync-pull>Загрузить свежие данные из GitHub</button>
+        <button type="button" class="btn-danger-ghost" style="align-self:center;" data-sync-disconnect>Отключить токен на этом устройстве</button>
+      ` : ''}
+    </div>
+
+    <details class="details-box">
+      <summary>
+        <span>Как получить токен (3 шага)</span>
+        ${icon('chevronDown', 16)}
+      </summary>
+      <ol class="small muted" style="padding-left:18px;margin:0;line-height:1.55;">
+        <li>На GitHub откройте Settings → Developer settings → Personal access tokens → Fine-grained tokens.</li>
+        <li>Выберите <strong>Only select repositories</strong> → <strong>kosha-data</strong>.</li>
+        <li>В Permissions → Repository permissions включите <strong>Contents: Read and write</strong> и скопируйте токен сюда.</li>
+      </ol>
+      <p class="tiny muted" style="margin:8px 0 0;">Токен хранится только в браузере этого устройства и никогда не попадает в код сайта.</p>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2 class="section-title">Предпочтения</h2>
+    <div class="field mt-12">
+      <label for="pref-name">Как обращаться</label>
+      <input id="pref-name" class="input" type="text" value="${esc(state.data.profile.userName)}" placeholder="Имя (необязательно)" maxlength="40">
+    </div>
+    <div class="field">
+      <label for="pref-time">Время вечернего разбора</label>
+      <input id="pref-time" class="input tabular" type="time" value="${esc(state.data.profile.eveningTime || '21:00')}">
+    </div>
+    <div class="toggle-row mt-8">
+      <div>
+        <div style="font-size:14.5px;font-weight:500;">Мягкое мурчание и звуки</div>
+        <div class="tiny muted">Включается при нажатии на Кошу</div>
+      </div>
+      <button type="button" class="switch${state.data.profile.soundEnabled ? ' on' : ''}" data-toggle-pref="soundEnabled" aria-label="Мягкое мурчание и звуки"></button>
+    </div>
+    <div class="toggle-row">
+      <div>
+        <div style="font-size:14.5px;font-weight:500;">Лёгкая вибрация</div>
+        <div class="tiny muted">На смену фаз дыхания (если поддерживает телефон)</div>
+      </div>
+      <button type="button" class="switch${state.data.profile.hapticEnabled ? ' on' : ''}" data-toggle-pref="hapticEnabled" aria-label="Лёгкая вибрация"></button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2 class="section-title">Резервная копия</h2>
+    <div class="stack-sm mt-12">
+      <button type="button" class="btn btn-secondary btn-full" data-export-json>
+        ${icon('download', 16)} Экспорт JSON
+      </button>
+      <label class="btn btn-secondary btn-full" style="cursor:pointer;">
+        ${icon('upload', 16)} Импорт JSON
+        <input id="import-json-input" type="file" accept="application/json" style="display:none;">
+      </label>
+    </div>
+  </div>
+</main>`;
+}
+
+/* ---------- Render & Binding ---------- */
+
+function render() {
+  if (!state.data.profile.onboardingDone && state.route !== 'settings') {
+    state.route = 'onboarding';
+  }
+  switch (state.route) {
+    case 'onboarding':
+      appEl.innerHTML = renderOnboarding();
+      break;
+    case 'fear':
+      appEl.innerHTML = renderFearFlow();
+      break;
+    case 'wave':
+      appEl.innerHTML = renderWaveFlow();
+      break;
+    case 'butterflies':
+      appEl.innerHTML = renderButterflies();
+      break;
+    case 'capsule':
+      appEl.innerHTML = renderCapsule();
+      break;
+    case 'evening':
+      appEl.innerHTML = renderEvening();
+      break;
+    case 'path':
+      appEl.innerHTML = renderPath();
+      break;
+    case 'settings':
+      appEl.innerHTML = renderSettings();
+      break;
+    default:
+      appEl.innerHTML = renderHome();
+  }
+  bindDynamicHandlers();
+}
+
+function bindDynamicHandlers() {
+  // Navigation
+  appEl.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => navigate(btn.dataset.nav));
+  });
+
+  // Onboarding
+  appEl.querySelector('[data-onb-next]')?.addEventListener('click', () => {
+    state.onboardingStep = Math.min(2, state.onboardingStep + 1);
+    render();
+  });
+  appEl.querySelector('[data-onb-prev]')?.addEventListener('click', () => {
+    state.onboardingStep = Math.max(0, state.onboardingStep - 1);
+    render();
+  });
+  appEl.querySelectorAll('[data-onb-finish]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nameInput = document.getElementById('onb-name');
+      const timeInput = document.getElementById('onb-time');
+      if (nameInput) state.data.profile.userName = nameInput.value.trim();
+      if (timeInput && timeInput.value) state.data.profile.eveningTime = timeInput.value;
+      state.data.profile.onboardingDone = true;
+      state.data.profile.updatedAt = Date.now();
+      persistLocal();
+      navigate('home');
+    });
+  });
+
+  // Home
+  appEl.querySelector('[data-pet-kosha]')?.addEventListener('click', () => {
+    const phrase = KOSHA_PHRASES[Math.floor(Math.random() * KOSHA_PHRASES.length)];
+    state.koshaPhrase = phrase;
+    state.koshaMoodTemp = 'happy';
+    playSoftPurrBurst(state.data.profile.soundEnabled);
+    triggerHaptic(18, state.data.profile.hapticEnabled);
+    render();
+    clearTimeout(phraseTimer);
+    phraseTimer = setTimeout(() => {
+      state.koshaMoodTemp = '';
+      if (state.route === 'home') render();
+    }, 2400);
+  });
+  appEl.querySelector('[data-start-fear]')?.addEventListener('click', startFearFlow);
+  appEl.querySelector('[data-start-wave]')?.addEventListener('click', () => startWaveFlow(7));
+  appEl.querySelector('[data-dismiss-insight]')?.addEventListener('click', (e) => {
+    state.data.profile.dismissedInsightId = e.currentTarget.dataset.dismissInsight;
+    state.data.profile.updatedAt = Date.now();
+    persistLocal();
+    render();
+  });
+
+  // Fear flow
+  appEl.querySelectorAll('[data-fear-score]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.fearDraft.anxietyBefore = Number(btn.dataset.fearScore);
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-fear-step-delta]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const delta = Number(btn.dataset.fearStepDelta);
+      state.fearDraft.anxietyBefore = Math.max(1, Math.min(10, state.fearDraft.anxietyBefore + delta));
+      triggerHaptic(10, state.data.profile.hapticEnabled);
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-fear-goto]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cleanupSpeech();
+      state.fearDraft.step = Number(btn.dataset.fearGoto);
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-jump-wave]').forEach((btn) => {
+    btn.addEventListener('click', () => startWaveFlow(state.fearDraft.anxietyBefore));
+  });
+
+  const fearTextInput = document.getElementById('fear-text-input');
+  if (fearTextInput) {
+    fearTextInput.addEventListener('input', () => {
+      state.fearDraft.text = fearTextInput.value;
+      const nextBtn = document.getElementById('fear-next-2');
+      if (nextBtn) nextBtn.disabled = !state.fearDraft.text.trim();
+      const tangleBox = document.getElementById('tangle-container');
+      if (tangleBox) {
+        const progress = Math.min(1, state.fearDraft.text.trim().length / 36);
+        tangleBox.innerHTML = renderTangledThreadSvg(progress);
+      }
+    });
+  }
+  appEl.querySelectorAll('[data-fear-hint]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.fearDraft.text = btn.dataset.fearHint;
+      render();
+    });
+  });
+  const voiceBtn = document.getElementById('voice-input-btn');
+  if (voiceBtn) {
+    voiceBtn.addEventListener('click', () => toggleVoiceInput(voiceBtn));
+  }
+
+  const probSlider = document.getElementById('prob-slider');
+  if (probSlider) {
+    probSlider.addEventListener('input', () => {
+      const val = Number(probSlider.value);
+      state.fearDraft.probability = val;
+      const numEl = document.getElementById('prob-num');
+      if (numEl) {
+        numEl.textContent = `${val}%`;
+        numEl.classList.remove('mid', 'low');
+        const t = probTone(val);
+        if (t !== 'high') numEl.classList.add(t);
+      }
+    });
+  }
+  appEl.querySelectorAll('[data-fear-horizon]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.fearDraft.horizon = btn.dataset.fearHorizon;
+      render();
+    });
+  });
+  const fearPlanInput = document.getElementById('fear-plan-input');
+  if (fearPlanInput) {
+    fearPlanInput.addEventListener('input', () => {
+      state.fearDraft.planIfWorst = fearPlanInput.value;
+    });
+  }
+  appEl.querySelector('[data-fear-save]')?.addEventListener('click', () => {
+    const now = Date.now();
+    const item = {
+      id: uid('fear'),
+      text: state.fearDraft.text.trim(),
+      anxietyBefore: state.fearDraft.anxietyBefore,
+      anxietyAfter: null,
+      probability: state.fearDraft.probability,
+      horizon: state.fearDraft.horizon,
+      checkAt: computeCheckTimestamp(state.fearDraft.horizon, state.data.profile.eveningTime, now),
+      createdAt: now,
+      updatedAt: now,
+      status: 'pending',
+      outcomeNote: '',
+      planIfWorst: (state.fearDraft.planIfWorst || '').trim(),
+      checkedAt: 0,
+    };
+    state.data.fears.unshift(item);
+    state.fearDraft.savedId = item.id;
+    if (item.planIfWorst) {
+      state.data.plans.unshift({
+        id: uid('plan'),
+        trigger: `Если: ${item.text}`,
+        action: item.planIfWorst,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    state.fearDraft.step = 4;
+    persistLocal();
+    playGentleTone(432, state.data.profile.soundEnabled);
+    render();
+  });
+
+  // Wave flow
+  appEl.querySelectorAll('[data-wave-body]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.waveBody;
+      const list = state.waveDraft.bodyParts;
+      const idx = list.indexOf(id);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(id);
+      render();
+    });
+  });
+  const waveBeforeSlider = document.getElementById('wave-before-slider');
+  if (waveBeforeSlider) {
+    waveBeforeSlider.addEventListener('input', () => {
+      state.waveDraft.beforeScore = Number(waveBeforeSlider.value);
+      const valEl = document.getElementById('wave-before-val');
+      if (valEl) valEl.textContent = `${state.waveDraft.beforeScore} из 10`;
+    });
+  }
+  const enterWavePractice = () => {
+    state.waveDraft.step = 2;
+    state.waveDraft.startedAt = Date.now();
+    state.waveDraft.durationSec = 0;
+    startWaveTimer();
+    render();
+  };
+  appEl.querySelector('[data-wave-start-practice]')?.addEventListener('click', enterWavePractice);
+  appEl.querySelector('[data-wave-skip-body]')?.addEventListener('click', () => {
+    state.waveDraft.bodyParts = [];
+    enterWavePractice();
+  });
+  appEl.querySelector('[data-wave-back-1]')?.addEventListener('click', () => {
+    cleanupWaveTimers();
+    state.waveDraft.step = 1;
+    render();
+  });
+  appEl.querySelector('[data-wave-back-2]')?.addEventListener('click', () => {
+    state.waveDraft.step = 2;
+    render();
+  });
+  appEl.querySelectorAll('[data-wave-practice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      clearTimeout(breathTimer);
+      breathTimer = null;
+      state.waveDraft.breathActive = false;
+      clearInterval(stoneInterval);
+      stoneInterval = null;
+      state.waveDraft.stoneHolding = false;
+      state.waveDraft.practice = btn.dataset.wavePractice;
+      if (state.waveDraft.practice === 'grid' && state.waveDraft.gridNumbers.length === 0) {
+        state.waveDraft.gridNumbers = shuffled16();
+      }
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-breath-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.waveDraft.breathMode = btn.dataset.breathMode;
+      if (state.waveDraft.breathActive) {
+        runBreathCycle();
+      }
+      render();
+    });
+  });
+  appEl.querySelector('[data-breath-toggle]')?.addEventListener('click', () => {
+    if (state.waveDraft.breathActive) {
+      clearTimeout(breathTimer);
+      breathTimer = null;
+      state.waveDraft.breathActive = false;
+      state.waveDraft.phaseLabel = 'Пауза';
+      render();
+    } else {
+      state.waveDraft.breathActive = true;
+      runBreathCycle();
+      render();
+    }
+  });
+  appEl.querySelector('[data-purr-toggle]')?.addEventListener('click', () => {
+    state.waveDraft.purrOn = !state.waveDraft.purrOn;
+    if (state.waveDraft.purrOn) startAmbientPurr();
+    else stopAmbientPurr();
+    render();
+  });
+
+  // Attention grid
+  appEl.querySelectorAll('[data-grid-num]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const n = Number(btn.dataset.gridNum);
+      if (n === state.waveDraft.gridNext) {
+        state.waveDraft.gridWrong = 0;
+        state.waveDraft.gridNext += 1;
+        triggerHaptic(12, state.data.profile.hapticEnabled);
+        if (state.waveDraft.gridNext > 16) {
+          state.waveDraft.gridDone = true;
+          playGentleTone(440, state.data.profile.soundEnabled);
+        }
+      } else {
+        state.waveDraft.gridWrong = n;
+        setTimeout(() => {
+          state.waveDraft.gridWrong = 0;
+          if (state.route === 'wave' && state.waveDraft.practice === 'grid') render();
+        }, 320);
+      }
+      render();
+    });
+  });
+  appEl.querySelector('[data-grid-reset]')?.addEventListener('click', () => {
+    state.waveDraft.gridNumbers = shuffled16();
+    state.waveDraft.gridNext = 1;
+    state.waveDraft.gridDone = false;
+    state.waveDraft.gridWrong = 0;
+    render();
+  });
+
+  // Stone hold
+  const stoneBtn = document.getElementById('stone-hold-btn');
+  if (stoneBtn) {
+    const startHold = (e) => {
+      e.preventDefault();
+      if (state.waveDraft.stoneHolding) return;
+      state.waveDraft.stoneHolding = true;
+      stoneBtn.classList.add('holding');
+      appEl.querySelector('.stone-ripple')?.classList.add('active');
+      triggerHaptic(16, state.data.profile.hapticEnabled);
+      clearInterval(stoneInterval);
+      stoneInterval = setInterval(() => {
+        state.waveDraft.stoneSeconds += 1;
+        const lbl = document.getElementById('stone-label');
+        if (lbl) lbl.textContent = `Держу · ${state.waveDraft.stoneSeconds}с`;
+      }, 1000);
+    };
+    const endHold = () => {
+      if (!state.waveDraft.stoneHolding) return;
+      state.waveDraft.stoneHolding = false;
+      stoneBtn.classList.remove('holding');
+      appEl.querySelector('.stone-ripple')?.classList.remove('active');
+      clearInterval(stoneInterval);
+      stoneInterval = null;
+      const lbl = document.getElementById('stone-label');
+      if (lbl) lbl.textContent = 'Зажми камень';
+    };
+    stoneBtn.addEventListener('pointerdown', startHold);
+    stoneBtn.addEventListener('pointerup', endHold);
+    stoneBtn.addEventListener('pointercancel', endHold);
+    stoneBtn.addEventListener('pointerleave', endHold);
+  }
+  appEl.querySelectorAll('[data-ground-check]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.groundCheck);
+      state.waveDraft.groundChecks[idx] = !state.waveDraft.groundChecks[idx];
+      triggerHaptic(10, state.data.profile.hapticEnabled);
+      render();
+    });
+  });
+
+  appEl.querySelector('[data-wave-goto-after]')?.addEventListener('click', () => {
+    clearTimeout(breathTimer);
+    breathTimer = null;
+    stopAmbientPurr();
+    state.waveDraft.breathActive = false;
+    state.waveDraft.purrOn = false;
+    state.waveDraft.step = 3;
+    state.waveDraft.afterScore = Math.max(1, state.waveDraft.beforeScore - 2);
+    render();
+  });
+  appEl.querySelectorAll('[data-wave-after-delta]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const delta = Number(btn.dataset.waveAfterDelta);
+      state.waveDraft.afterScore = Math.max(1, Math.min(10, state.waveDraft.afterScore + delta));
+      triggerHaptic(10, state.data.profile.hapticEnabled);
+      render();
+    });
+  });
+  appEl.querySelector('[data-wave-finish]')?.addEventListener('click', () => {
+    cleanupWaveTimers();
+    const now = Date.now();
+    const durationSec = Math.max(15, state.waveDraft.durationSec || Math.round((now - (state.waveDraft.startedAt || now)) / 1000));
+    state.waveDraft.durationSec = durationSec;
+    state.data.waves.unshift({
+      id: uid('wave'),
+      beforeScore: state.waveDraft.beforeScore,
+      afterScore: state.waveDraft.afterScore,
+      durationSec,
+      bodyParts: [...state.waveDraft.bodyParts],
+      practice: state.waveDraft.practice,
+      createdAt: now,
+      updatedAt: now,
+    });
+    persistLocal();
+    state.waveDraft.step = 4;
+    render();
+  });
+
+  // Butterflies
+  appEl.querySelectorAll('[data-bf-select]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.butterflyCelebration = null;
+      state.butterflySelected = Number(btn.dataset.bfSelect);
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-bf-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [idStr, idxStr] = btn.dataset.bfToggle.split(':');
+      const idx = Number(idxStr);
+      const prev = state.data.butterflies[idStr] || { checks: [false, false], completedAt: 0, updatedAt: 0 };
+      const wasDone = Boolean(prev.checks?.[0] && prev.checks?.[1]);
+      const nextChecks = [Boolean(prev.checks?.[0]), Boolean(prev.checks?.[1])];
+      nextChecks[idx] = !nextChecks[idx];
+      const nowDone = Boolean(nextChecks[0] && nextChecks[1]);
+      const now = Date.now();
+      state.data.butterflies[idStr] = {
+        checks: nextChecks,
+        completedAt: nowDone ? prev.completedAt || now : 0,
+        updatedAt: now,
+      };
+      persistLocal();
+      triggerHaptic(nowDone ? [20, 40, 20] : 12, state.data.profile.hapticEnabled);
+      if (!wasDone && nowDone) {
+        state.butterflyCelebration = Number(idStr);
+        playGentleTone(523.25, state.data.profile.soundEnabled);
+      }
+      render();
+    });
+  });
+  appEl.querySelector('[data-bf-dismiss-celeb]')?.addEventListener('click', () => {
+    state.butterflyCelebration = null;
+    const next = BUTTERFLY_TASKS.find((t) => {
+      const e = state.data.butterflies[String(t.id)];
+      return !(e && e.checks?.[0] && e.checks?.[1]);
+    });
+    if (next) state.butterflySelected = next.id;
+    render();
+  });
+
+  // Capsule
+  appEl.querySelectorAll('[data-capsule-mood]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.capsuleDraft.mood = btn.dataset.capsuleMood;
+      render();
+    });
+  });
+  const capsuleNote = document.getElementById('capsule-note');
+  if (capsuleNote) {
+    capsuleNote.addEventListener('input', () => {
+      state.capsuleDraft.note = capsuleNote.value;
+    });
+  }
+  appEl.querySelector('[data-capsule-save]')?.addEventListener('click', () => {
+    const now = Date.now();
+    const today = dateKey(now);
+    const existing = state.data.capsules.find((c) => c.dateKey === today);
+    if (existing) {
+      existing.mood = state.capsuleDraft.mood;
+      existing.note = state.capsuleDraft.note.trim();
+      existing.updatedAt = now;
+    } else {
+      state.data.capsules.unshift({
+        id: uid('cap'),
+        dateKey: today,
+        mood: state.capsuleDraft.mood,
+        note: state.capsuleDraft.note.trim(),
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    state.capsuleDraft.note = '';
+    persistLocal();
+    showToast('Капсула дня сохранена');
+    navigate('home');
+  });
+
+  // Evening
+  appEl.querySelectorAll('[data-evening-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.eveningTab = btn.dataset.eveningTab;
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-evening-mood]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.eveningNoteMood = btn.dataset.eveningMood;
+      render();
+    });
+  });
+  const eveningNoteInput = document.getElementById('evening-note-input');
+  if (eveningNoteInput) {
+    eveningNoteInput.addEventListener('input', () => {
+      state.eveningNoteText = eveningNoteInput.value;
+    });
+  }
+  appEl.querySelector('[data-evening-note-save]')?.addEventListener('click', () => {
+    const now = Date.now();
+    state.data.capsules.unshift({
+      id: uid('cap'),
+      dateKey: dateKey(now),
+      mood: state.eveningNoteMood,
+      note: state.eveningNoteText.trim(),
+      createdAt: now,
+      updatedAt: now,
+    });
+    state.eveningNoteText = '';
+    persistLocal();
+    showToast('Оставили до утра. Можно отдыхать.');
+    state.eveningTab = 'checks';
+    render();
+  });
+  appEl.querySelectorAll('[data-outcome-note]').forEach((input) => {
+    input.addEventListener('input', () => {
+      state.outcomeNotes[input.dataset.outcomeNote] = input.value;
+    });
+  });
+  appEl.querySelectorAll('[data-verdict]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [fearId, verdict] = btn.dataset.verdict.split(':');
+      const fear = state.data.fears.find((f) => f.id === fearId);
+      if (!fear) return;
+      const now = Date.now();
+      fear.status = verdict;
+      fear.outcomeNote = (state.outcomeNotes[fearId] || '').trim();
+      fear.checkedAt = now;
+      fear.updatedAt = now;
+      delete state.outcomeNotes[fearId];
+      persistLocal();
+      triggerHaptic(18, state.data.profile.hapticEnabled);
+      showToast(verdict === 'no' ? 'Записали факт: не сбылось' : 'Факт сохранён');
+      render();
+    });
+  });
+
+  // Path
+  appEl.querySelectorAll('[data-path-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.pathFilter = btn.dataset.pathFilter;
+      render();
+    });
+  });
+  const planTrigger = document.getElementById('plan-trigger');
+  const planAction = document.getElementById('plan-action');
+  if (planTrigger) planTrigger.addEventListener('input', () => { state.newPlanTrigger = planTrigger.value; });
+  if (planAction) planAction.addEventListener('input', () => { state.newPlanAction = planAction.value; });
+  appEl.querySelector('[data-plan-add]')?.addEventListener('click', () => {
+    const t = state.newPlanTrigger.trim();
+    const a = state.newPlanAction.trim();
+    if (!t || !a) {
+      showToast('Заполни оба поля плана', { isError: true });
+      return;
+    }
+    const now = Date.now();
+    state.data.plans.unshift({ id: uid('plan'), trigger: t, action: a, createdAt: now, updatedAt: now });
+    state.newPlanTrigger = '';
+    state.newPlanAction = '';
+    persistLocal();
+    showToast('План сохранён');
+    render();
+  });
+  appEl.querySelectorAll('[data-plan-delete]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.planDelete;
+      state.data.plans = state.data.plans.filter((p) => p.id !== id);
+      state.data.deletedIds.unshift({ id, deletedAt: Date.now() });
+      persistLocal();
+      render();
+    });
+  });
+  appEl.querySelectorAll('[data-check-now]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const fear = state.data.fears.find((f) => f.id === btn.dataset.checkNow);
+      if (!fear) return;
+      fear.checkAt = Date.now() - 1000;
+      fear.updatedAt = Date.now();
+      persistLocal();
+      state.eveningTab = 'checks';
+      navigate('evening');
+    });
+  });
+  appEl.querySelectorAll('[data-fear-delete]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.fearDelete;
+      state.data.fears = state.data.fears.filter((f) => f.id !== id);
+      state.data.deletedIds.unshift({ id, deletedAt: Date.now() });
+      persistLocal();
+      showToast('Запись удалена');
+      render();
+    });
+  });
+
+  // Settings & GitHub sync
+  const prefName = document.getElementById('pref-name');
+  if (prefName) {
+    prefName.addEventListener('change', () => {
+      state.data.profile.userName = prefName.value.trim();
+      state.data.profile.updatedAt = Date.now();
+      persistLocal();
+    });
+  }
+  const prefTime = document.getElementById('pref-time');
+  if (prefTime) {
+    prefTime.addEventListener('change', () => {
+      if (!prefTime.value) return;
+      state.data.profile.eveningTime = prefTime.value;
+      state.data.profile.updatedAt = Date.now();
+      persistLocal();
+    });
+  }
+  appEl.querySelectorAll('[data-toggle-pref]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.togglePref;
+      state.data.profile[key] = !state.data.profile[key];
+      state.data.profile.updatedAt = Date.now();
+      persistLocal();
+      if (key === 'soundEnabled' && state.data.profile.soundEnabled) playSoftPurrBurst(true);
+      render();
+    });
+  });
+
+  appEl.querySelector('[data-sync-connect]')?.addEventListener('click', async () => {
+    const repo = (document.getElementById('gh-repo')?.value || '').trim();
+    const filePath = (document.getElementById('gh-path')?.value || 'data.json').trim();
+    const token = (document.getElementById('gh-token')?.value || '').trim();
+    state.sync.ghRepo = repo;
+    state.sync.ghPath = filePath;
+    state.sync.ghToken = token;
+    state.sync.lastSyncError = '';
+    saveSyncSettings(state.sync);
+
+    if (!repo || !token) {
+      showToast('Укажите репозиторий и токен GitHub', { isError: true });
+      return;
+    }
+    state.syncStatus = 'syncing';
+    updateSyncButtonIndicators();
+    try {
+      await testGitHubConnection(state.sync);
+      const mergedRes = await syncPullAndMerge(state.sync, state.data);
+      state.data = mergedRes.data;
+      state.sync.ghRemoteSha = mergedRes.sha;
+      const pushed = await pushRemoteDataset(state.sync, state.data);
+      state.sync.ghRemoteSha = pushed.sha;
+      state.sync.lastSyncAt = Date.now();
+      state.sync.lastSyncError = '';
+      if (pushed.data) state.data = pushed.data;
+      saveLocalData(state.data);
+      saveSyncSettings(state.sync);
+      state.syncStatus = 'synced';
+      showToast('GitHub подключён и синхронизирован');
+      render();
+    } catch (err) {
+      state.sync.lastSyncError = err?.message || 'Ошибка подключения';
+      saveSyncSettings(state.sync);
+      state.syncStatus = 'error';
+      showToast(state.sync.lastSyncError, { isError: true });
+      render();
+    }
+  });
+
+  appEl.querySelector('[data-sync-pull]')?.addEventListener('click', () => {
+    void performPullAndMerge({ silent: false });
+  });
+
+  appEl.querySelector('[data-sync-pair]')?.addEventListener('click', async () => {
+    const url = createPairingUrl(state.sync);
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Ссылка скопирована — откройте её на телефоне');
+    } catch {
+      window.prompt('Скопируйте ссылку для телефона:', url);
+    }
+  });
+
+  appEl.querySelector('[data-sync-disconnect]')?.addEventListener('click', () => {
+    state.sync.ghToken = '';
+    state.sync.ghRemoteSha = '';
+    state.sync.lastSyncAt = 0;
+    state.sync.lastSyncError = '';
+    saveSyncSettings(state.sync);
+    state.syncStatus = 'idle';
+    showToast('Токен удалён с этого устройства');
+    render();
+  });
+
+  appEl.querySelector('[data-export-json]')?.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `kosha-backup-${dateKey()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Резервная копия скачана');
+  });
+
+  const importInput = document.getElementById('import-json-input');
+  if (importInput) {
+    importInput.addEventListener('change', async () => {
+      const file = importInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.fears)) {
+          throw new Error('Неверный формат файла');
+        }
+        state.data = parsed;
+        persistLocal();
+        showToast('Данные восстановлены из файла');
+        render();
+      } catch {
+        showToast('Не удалось прочитать JSON-файл', { isError: true });
+      }
+    });
+  }
+}
+
+function startWaveTimer() {
+  clearInterval(waveElapsedTimer);
+  waveElapsedTimer = setInterval(() => {
+    if (state.route !== 'wave' || state.waveDraft.step !== 2) {
+      clearInterval(waveElapsedTimer);
+      waveElapsedTimer = null;
+      return;
+    }
+    state.waveDraft.durationSec = Math.max(0, Math.floor((Date.now() - state.waveDraft.startedAt) / 1000));
+    const el = document.getElementById('wave-elapsed');
+    if (el) {
+      const m = Math.floor(state.waveDraft.durationSec / 60);
+      const s = String(state.waveDraft.durationSec % 60).padStart(2, '0');
+      el.textContent = state.waveDraft.practice === 'stone' ? `${m}:${s}` : `Время с волной: ${m}:${s}`;
+    }
+  }, 1000);
+}
+
+function runBreathCycle() {
+  clearTimeout(breathTimer);
+  breathTimer = null;
+  if (!state.waveDraft.breathActive || state.route !== 'wave' || state.waveDraft.step !== 2) return;
+
+  const phases =
+    state.waveDraft.breathMode === 'sigh'
+      ? [
+          { label: 'Спокойный вдох', ms: 2600 },
+          { label: 'Короткий довдох', ms: 1200 },
+          { label: 'Длинный мягкий выдох', ms: 5200 },
+        ]
+      : [
+          { label: 'Вдох', ms: 4000 },
+          { label: 'Пауза', ms: 4000 },
+          { label: 'Медленный выдох', ms: 6000 },
+        ];
+
+  let idx = 0;
+  const tick = () => {
+    if (!state.waveDraft.breathActive || state.route !== 'wave' || state.waveDraft.step !== 2) return;
+    const phase = phases[idx % phases.length];
+    state.waveDraft.phaseLabel = phase.label;
+    const lbl = document.getElementById('breath-phase');
+    if (lbl) lbl.textContent = phase.label;
+    triggerHaptic(14, state.data.profile.hapticEnabled);
+    idx += 1;
+    breathTimer = setTimeout(tick, phase.ms);
+  };
+  tick();
+}
+
+function toggleVoiceInput(btn) {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) {
+    showToast('Голосовой ввод не поддерживается в этом браузере', { isError: true });
+    return;
+  }
+  if (speechRec) {
+    cleanupSpeech();
+    btn.classList.remove('recording');
+    btn.querySelector('span').textContent = 'Сказать голосом';
+    return;
+  }
+  try {
+    speechRec = new Rec();
+    speechRec.lang = 'ru-RU';
+    speechRec.interimResults = true;
+    speechRec.maxAlternatives = 1;
+    btn.classList.add('recording');
+    btn.querySelector('span').textContent = 'Слушаю… нажми чтобы остановить';
+
+    const base = state.fearDraft.text ? `${state.fearDraft.text.trim()} ` : '';
+    speechRec.onresult = (event) => {
+      let transcript = '';
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += event.results[i][0].transcript;
+      }
+      state.fearDraft.text = (base + transcript).trim();
+      const input = document.getElementById('fear-text-input');
+      if (input) input.value = state.fearDraft.text;
+      const nextBtn = document.getElementById('fear-next-2');
+      if (nextBtn) nextBtn.disabled = !state.fearDraft.text.trim();
+      const tangleBox = document.getElementById('tangle-container');
+      if (tangleBox) {
+        tangleBox.innerHTML = renderTangledThreadSvg(Math.min(1, state.fearDraft.text.length / 36));
+      }
+    };
+    speechRec.onerror = () => {
+      cleanupSpeech();
+      btn.classList.remove('recording');
+      btn.querySelector('span').textContent = 'Сказать голосом';
+      showToast('Не удалось распознать голос', { isError: true });
+    };
+    speechRec.onend = () => {
+      speechRec = null;
+      if (document.body.contains(btn)) {
+        btn.classList.remove('recording');
+        btn.querySelector('span').textContent = 'Сказать голосом';
+      }
+    };
+    speechRec.start();
+  } catch {
+    cleanupSpeech();
+    showToast('Нет доступа к микрофону', { isError: true });
+  }
+}
+
+/* ---------- Boot ---------- */
+
+async function boot() {
+  // Check for one-tap pairing link (#pair=...)
+  const paired = parsePairingHash();
+  if (paired) {
+    state.sync.ghRepo = paired.ghRepo;
+    state.sync.ghPath = paired.ghPath;
+    state.sync.ghToken = paired.ghToken;
+    saveSyncSettings(state.sync);
+    showToast('Синхронизация с GitHub подключена');
+    render();
+    await performPullAndMerge({ silent: true });
+  } else {
+    render();
+    if (isGitHubConfigured(state.sync)) {
+      void performPullAndMerge({ silent: true });
+    }
+  }
+
+  // Register Service Worker safely with relative path
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  // Sync on return to app / coming back online
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isGitHubConfigured(state.sync)) {
+      void performPullAndMerge({ silent: true });
+    }
+  });
+  window.addEventListener('online', () => {
+    if (isGitHubConfigured(state.sync)) {
+      void performPullAndMerge({ silent: true });
+    }
+  });
+}
+
+void boot();

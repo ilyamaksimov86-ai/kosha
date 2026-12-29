@@ -1,0 +1,5 @@
+.DS_Store
+.taste-skill/
+.impeccable/
+node_modules/
+*.log

@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6B7F62"/>
+      <stop offset="55%" stop-color="#4F6349"/>
+      <stop offset="100%" stop-color="#3B4B37"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="50%" cy="44%" r="48%">
+      <stop offset="0%" stop-color="#FFF5E0" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFF5E0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="fur" cx="46%" cy="32%" r="66%">
+      <stop offset="0%" stop-color="#F7D598"/>
+      <stop offset="44%" stop-color="#E4A857"/>
+      <stop offset="80%" stop-color="#C78035"/>
+      <stop offset="100%" stop-color="#9C5D20"/>
+    </radialGradient>
+    <radialGradient id="earOuter" cx="50%" cy="24%" r="74%">
+      <stop offset="0%" stop-color="#C9833A"/>
+      <stop offset="58%" stop-color="#7B4820"/>
+      <stop offset="100%" stop-color="#3E2312"/>
+    </radialGradient>
+    <radialGradient id="earInner" cx="50%" cy="62%" r="58%">
+      <stop offset="0%" stop-color="#F3D6BD"/>
+      <stop offset="100%" stop-color="#DBA88B"/>
+    </radialGradient>
+    <radialGradient id="muzzle" cx="50%" cy="44%" r="60%">
+      <stop offset="0%" stop-color="#FFF9EE"/>
+      <stop offset="72%" stop-color="#F6E5C9"/>
+      <stop offset="100%" stop-color="#E5C596" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="iris" cx="38%" cy="32%" r="66%">
+      <stop offset="0%" stop-color="#BFE684"/>
+      <stop offset="42%" stop-color="#6DA44D"/>
+      <stop offset="82%" stop-color="#3B682F"/>
+      <stop offset="100%" stop-color="#1E351A"/>
+    </radialGradient>
+    <radialGradient id="shadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1C2919" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#1C2919" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="headClip">
+      <path d="M256 142 C348 142, 404 202, 398 286 C394 354, 340 402, 256 402 C172 402, 118 354, 114 286 C108 202, 164 142, 256 142 Z"/>
+    </clipPath>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="242" r="212" fill="url(#ambient)"/>
+  <ellipse cx="256" cy="414" rx="126" ry="22" fill="url(#shadow)"/>
+
+  <!-- Bengal ears -->
+  <path d="M138 238 C114 166, 122 104, 158 94 C190 86, 224 126, 240 166 Z" fill="url(#earOuter)"/>
+  <path d="M152 218 C136 166, 144 128, 164 122 C182 116, 204 144, 218 170 Z" fill="url(#earInner)"/>
+  <ellipse cx="142" cy="150" rx="9" ry="14" transform="rotate(-14 142 150)" fill="#F3D6A4" opacity="0.58"/>
+
+  <path d="M374 238 C398 166, 390 104, 354 94 C322 86, 288 126, 272 166 Z" fill="url(#earOuter)"/>
+  <path d="M360 218 C376 166, 368 128, 348 122 C330 116, 308 144, 294 170 Z" fill="url(#earInner)"/>
+  <ellipse cx="370" cy="150" rx="9" ry="14" transform="rotate(14 370 150)" fill="#F3D6A4" opacity="0.58"/>
+
+  <!-- Head -->
+  <path d="M256 142 C348 142, 404 202, 398 286 C394 354, 340 402, 256 402 C172 402, 118 354, 114 286 C108 202, 164 142, 256 142 Z" fill="url(#fur)"/>
+
+  <!-- Bengal markings -->
+  <g clip-path="url(#headClip)">
+    <ellipse cx="206" cy="274" rx="40" ry="29" fill="#FFF8EC" opacity="0.64"/>
+    <ellipse cx="306" cy="274" rx="40" ry="29" fill="#FFF8EC" opacity="0.64"/>
+    <ellipse cx="256" cy="346" rx="70" ry="54" fill="url(#muzzle)"/>
+
+    <!-- Tapered organic forehead M -->
+    <g fill="#452715" opacity="0.82">
+      <path d="M251 142 C253 172, 254 192, 256 216 C258 192, 259 172, 261 142 Z"/>
+      <path d="M230 148 C233 174, 236 196, 241 218 C239 194, 238 172, 238 148 Z"/>
+      <path d="M282 148 C279 174, 276 196, 271 218 C273 194, 274 172, 274 148 Z"/>
+      <path d="M202 166 C210 188, 218 208, 226 226 C214 226, 202 226, 194 222 C206 220, 214 216, 216 208 C212 194, 206 180, 202 166 Z"/>
+      <path d="M310 166 C302 188, 294 208, 286 226 C298 226, 310 226, 318 222 C306 220, 298 216, 296 208 C300 194, 306 180, 310 166 Z"/>
+    </g>
+
+    <!-- Spaced two-tone rosettes -->
+    <g transform="translate(152 224) rotate(-22)">
+      <ellipse cx="0" cy="0" rx="22" ry="13" fill="#9E5623" opacity="0.9"/>
+      <path d="M-20 -3 A22 13 0 1 1 17 9" fill="none" stroke="#3D2312" stroke-width="5.6" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(133 282) rotate(-6)">
+      <ellipse cx="0" cy="0" rx="17" ry="10.5" fill="#9E5623" opacity="0.88"/>
+      <path d="M-15 -2 A17 10.5 0 1 1 13 7" fill="none" stroke="#3D2312" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(162 352) rotate(-14)">
+      <ellipse cx="0" cy="0" rx="15" ry="9" fill="#9E5623" opacity="0.86"/>
+      <path d="M-13 -2 A15 9 0 1 1 11 6" fill="none" stroke="#3D2312" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+
+    <g transform="translate(360 224) rotate(22)">
+      <ellipse cx="0" cy="0" rx="22" ry="13" fill="#9E5623" opacity="0.9"/>
+      <path d="M20 -3 A22 13 0 1 0 -17 9" fill="none" stroke="#3D2312" stroke-width="5.6" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(379 282) rotate(6)">
+      <ellipse cx="0" cy="0" rx="17" ry="10.5" fill="#9E5623" opacity="0.88"/>
+      <path d="M15 -2 A17 10.5 0 1 0 -13 7" fill="none" stroke="#3D2312" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g transform="translate(350 352) rotate(14)">
+      <ellipse cx="0" cy="0" rx="15" ry="9" fill="#9E5623" opacity="0.86"/>
+      <path d="M13 -2 A15 9 0 1 0 -11 6" fill="none" stroke="#3D2312" stroke-width="4.5" stroke-linecap="round"/>
+    </g>
+
+    <!-- Sleek mascara lines -->
+    <g fill="none" stroke="#3D2312" stroke-linecap="round" opacity="0.78">
+      <path d="M180 298 Q162 306 142 306" stroke-width="4.8"/>
+      <path d="M186 310 Q170 320 152 324" stroke-width="4"/>
+      <path d="M332 298 Q350 306 370 306" stroke-width="4.8"/>
+      <path d="M326 310 Q342 320 360 324" stroke-width="4"/>
+    </g>
+  </g>
+
+  <!-- Cream whisker pads -->
+  <ellipse cx="234" cy="340" rx="28" ry="20" fill="#FFF8EB" opacity="0.93"/>
+  <ellipse cx="278" cy="340" rx="28" ry="20" fill="#FFF8EB" opacity="0.93"/>
+  <ellipse cx="256" cy="358" rx="22" ry="14" fill="#FAF0DE" opacity="0.92"/>
+
+  <!-- Emerald almond eyes -->
+  <path d="M176 276 C184 254, 222 254, 230 278 C222 298, 186 298, 176 276 Z" fill="url(#iris)" stroke="#2D1B0F" stroke-width="5"/>
+  <ellipse cx="204" cy="278" rx="8" ry="13" fill="#1A1713"/>
+  <circle cx="198" cy="270" r="5" fill="#FFFFFF"/>
+
+  <path d="M336 276 C328 254, 290 254, 282 278 C290 298, 326 298, 336 276 Z" fill="url(#iris)" stroke="#2D1B0F" stroke-width="5"/>
+  <ellipse cx="308" cy="278" rx="8" ry="13" fill="#1A1713"/>
+  <circle cx="302" cy="270" r="5" fill="#FFFFFF"/>
+
+  <!-- Brick-red outlined Bengal nose -->
+  <path d="M242 312 C242 305, 270 305, 270 312 C270 320, 261 328, 256 328 C251 328, 242 320, 242 312 Z" fill="#C2644F" stroke="#3D2312" stroke-width="3.4"/>
+
+  <!-- Smile -->
+  <path d="M256 328 L256 336 M239 337 Q247 348 256 336 Q265 348 273 337" fill="none" stroke="#3D2312" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Whiskers -->
+  <g stroke="#4E341F" stroke-width="3" stroke-linecap="round" opacity="0.54">
+    <path d="M206 332 L124 318"/>
+    <path d="M204 344 L120 344"/>
+    <path d="M306 332 L388 318"/>
+    <path d="M308 344 L392 344"/>
+  </g>
+</svg>
