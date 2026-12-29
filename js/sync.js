@@ -2,7 +2,8 @@
 // Mirrors the workout-diary sync architecture: talks directly to api.github.com
 // using a user-supplied fine-grained PAT stored strictly in device localStorage.
 
-import { mergeDatasets, normalizeData, readDataset } from './data.js';
+import { isPhotoId } from './insights.js';
+import { mergeDatasets, readDataset } from './data.js';
 
 function utf8ToBase64(str) {
   const bytes = new TextEncoder().encode(str);
@@ -62,7 +63,46 @@ async function testGitHubConnection(settings) {
   if (info.private !== true) throw new Error('Для дневника нужен приватный репозиторий GitHub.');
 }
 
-async function pullRemoteDataset(settings) {
+// JPEGs are immutable. A device keeps the compressed bytes for offline use,
+// but GitHub stores only references in the diary and one file per photo.
+function photoPath(settings, id) {
+  if (!isPhotoId(id)) throw new Error('Неверное имя фото');
+  return `/repos/${settings.ghRepo.trim()}/contents/${encodeRepoPath(settings.ghPath)}.photos/${id}.jpg`;
+}
+
+async function loadPhoto(settings, id) {
+  const res = await ghFetch(settings.ghToken, photoPath(settings, id));
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Не удалось прочитать фото (HTTP ${res.status})`);
+  const file = await res.json();
+  if (!file.sha || !file.content) throw new Error('Не удалось прочитать фото из аптечки');
+  return { sha: file.sha, jpeg: file.content.replace(/\s/g, '') };
+}
+
+async function uploadPhoto(settings, item) {
+  const res = await ghFetch(settings.ghToken, photoPath(settings, item.id), {
+    method: 'PUT',
+    body: JSON.stringify({ message: 'Kosha media', content: item.jpeg }),
+  });
+  if (res.ok) return;
+  if (res.status === 409 || res.status === 422) {
+    // A previous attempt may have uploaded the image before the diary conflicted.
+    const existing = await loadPhoto(settings, item.id);
+    if (existing?.jpeg === item.jpeg) return;
+  }
+  throw new Error(`Не удалось сохранить фото в GitHub (HTTP ${res.status})`);
+}
+
+async function removePhoto(settings, id) {
+  const existing = await loadPhoto(settings, id);
+  if (!existing) return;
+  const res = await ghFetch(settings.ghToken, photoPath(settings, id), {
+    method: 'DELETE', body: JSON.stringify({ message: 'Kosha remove media', sha: existing.sha }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error('Не удалось удалить фото. Повтори синхронизацию.');
+}
+
+async function pullRemoteDataset(settings, local) {
   const repo = settings.ghRepo.trim();
   const filePath = encodeRepoPath(settings.ghPath || 'data.json');
   const res = await ghFetch(settings.ghToken, `/repos/${repo}/contents/${filePath}?t=${Date.now()}`);
@@ -74,33 +114,63 @@ async function pullRemoteDataset(settings) {
   }
   const meta = await res.json();
   if (!meta.content || !meta.sha) throw new Error('Не удалось прочитать файл в GitHub. Запись отменена.');
-  const payload = readDataset(JSON.parse(base64ToUtf8(meta.content)));
-  return { status: 'ok', sha: meta.sha || '', payload };
+  const raw = JSON.parse(base64ToUtf8(meta.content));
+  const cleanup = raw._sync?.removePhotos ?? [];
+  if (!Array.isArray(cleanup) || cleanup.some(id => !isPhotoId(id))) throw new Error('Неверный формат списка фото');
+  if (Array.isArray(raw.kit)) {
+    for (const item of raw.kit) {
+      if (item?.kind !== 'photo') continue;
+      const cached = local.kit.find(i => i.kind === 'photo' && i.id === item.id);
+      const photo = cached || await loadPhoto(settings, item.id);
+      if (!photo) throw new Error('Фото не найдено в GitHub. Дневник на устройстве сохранён.');
+      item.jpeg = photo.jpeg;
+    }
+  }
+  return { sha: meta.sha, payload: readDataset(raw), cleanup };
 }
 
 // Read and merge before every write, including first connection and reconnect after offline edits.
 export async function syncPullAndMerge(settings, localData) {
-  let data = normalizeData(localData);
+  let data = readDataset(localData);
   const path = `/repos/${settings.ghRepo.trim()}/contents/${encodeRepoPath(settings.ghPath)}`;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const uploaded = new Set();
+  for (let attempt = 0; attempt < 3; attempt++) {
     await testGitHubConnection(settings);
-    const { payload, sha } = await pullRemoteDataset(settings);
-    if (payload) {
-      data = mergeDatasets(data, payload);
-      if (JSON.stringify(data) === JSON.stringify(payload)) return { sha, data };
+    const { payload, sha, cleanup = [] } = await pullRemoteDataset(settings, data);
+    if (payload) data = mergeDatasets(data, payload);
+    const remoteIds = new Set(payload?.kit.filter(i => i.kind === 'photo').map(i => i.id));
+    const localIds = new Set(data.kit.filter(i => i.kind === 'photo').map(i => i.id));
+    // Remove a file only after its reference was removed by a successful diary
+    // commit. The cleanup list makes retries safe after interruptions.
+    for (const id of cleanup) {
+      if (!localIds.has(id) && data.deletedIds.some(t => t.id === id)) await removePhoto(settings, id);
     }
+    if (payload && !cleanup.length && JSON.stringify(data) === JSON.stringify(payload)) return { sha, data };
+    for (const item of data.kit) {
+      if (item.kind === 'photo' && !remoteIds.has(item.id) && !uploaded.has(item.id)) {
+        await uploadPhoto(settings, item);
+        uploaded.add(item.id);
+      }
+    }
+    // Also clean up a successful photo upload followed by a failed diary write
+    // and an offline deletion. Only enqueue each newly seen deletion once.
+    const knownDeleted = new Set(payload?.deletedIds.map(t => t.id));
+    const removePhotos = data.deletedIds.map(t => t.id).filter(id => isPhotoId(id) &&
+      !localIds.has(id) && (remoteIds.has(id) || !knownDeleted.has(id)));
+    const kit = data.kit.map(({ jpeg, ...item }) => item);
     const content = utf8ToBase64(JSON.stringify({
-      ...data, _sync: { updated_at: Date.now(), app: 'kosha' },
+      ...data, kit, _sync: { updated_at: Date.now(), app: 'kosha', removePhotos },
     }, null, 2));
     const res = await ghFetch(settings.ghToken, path, {
       method: 'PUT',
       body: JSON.stringify({ message: 'Kosha sync', content, ...(sha ? { sha } : {}) }),
     });
-    if (!attempt && (res.status === 409 || (res.status === 422 && !sha))) continue;
+    if (res.status === 409 || (res.status === 422 && !sha)) continue;
     if (!res.ok) throw new Error(`Не удалось сохранить в GitHub (HTTP ${res.status}).`);
     const result = await res.json();
-    return { sha: result.content.sha, data };
+    if (!removePhotos.length) return { sha: result.content.sha, data };
   }
+  throw new Error('Дневник изменился во время обмена. Повтори синхронизацию.');
 }
 
 // The phone must supply its own token. Never put credentials in a shareable link.

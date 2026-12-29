@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kosha-shell-v5';
+const CACHE_NAME = 'kosha-shell-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -17,6 +17,8 @@ const SHELL_ASSETS = [
   './assets/kosha/disney-sleeping.webp',
   './assets/kosha/disney-worried.webp',
   './js/app.js',
+  './js/insights.js',
+  './js/kit.js',
   './js/kosha-art.js',
   './js/audio.js',
   './js/data.js',

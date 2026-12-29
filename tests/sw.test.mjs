@@ -35,7 +35,8 @@ test('offline install includes local assets, respects /kosha/ scope and preserve
     await result;
   }
   assert.deepEqual(deleted, ['kosha-shell-v3']);
-  for (const [path, expected] of [['','index.html'],['js/app.js','js/app.js'],['styles.css','styles.css']]) {
+  for (const [path, expected] of [['','index.html'],['js/app.js','js/app.js'],
+    ['js/kit.js','js/kit.js'],['js/insights.js','js/insights.js'],['styles.css','styles.css']]) {
     handlers.fetch({request:{method:'GET',url:scope+path,mode:path ? 'cors':'navigate'},respondWith:capture});
     assert.equal(await result, expected);
   }
