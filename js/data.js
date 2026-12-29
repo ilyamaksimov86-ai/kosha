@@ -1,3 +1,4 @@
+import { dayKey, validGift, validMorningNote, validPreference } from './moments.js';
 import { EXERCISES, TOPICS, validKitItem } from './insights.js';
 
 // Local data model, domain definitions, and deterministic conflict-free merge for GitHub sync.
@@ -168,13 +169,7 @@ export function uid(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${rand}`;
 }
 
-export function dateKey(ts = Date.now()) {
-  const d = new Date(ts);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
+export { dayKey as dateKey };
 
 export function createDefaultPlans() {
   const now = 0; // Starter plans must never supersede a deletion on another device.
@@ -217,6 +212,9 @@ export function createInitialData() {
       dismissedInsightId: '',
       updatedAt: now,
     },
+    preferences: [],
+    gifts: [],
+    morningNotes: [],
     kit: [],
     fears: [],
     waves: [],
@@ -249,6 +247,9 @@ export function normalizeData(raw) {
       artStyle: raw.profile?.artStyle === 'disney' ? 'disney' : 'pixar',
       updatedAt: Number(raw.profile?.updatedAt || base.profile.updatedAt),
     },
+    preferences: Array.isArray(raw.preferences) ? raw.preferences.filter(i => i && validPreference(i)) : [],
+    gifts: Array.isArray(raw.gifts) ? raw.gifts.filter(i => i && validGift(i)) : [],
+    morningNotes: Array.isArray(raw.morningNotes) ? raw.morningNotes.filter(i => i && validMorningNote(i)) : [],
     kit: Array.isArray(raw.kit) ? raw.kit.filter(item => item && typeof item.id === 'string' && validKitItem(item)) : [],
     fears: Array.isArray(raw.fears) ? raw.fears.filter((x) => x && x.id) : [],
     waves: Array.isArray(raw.waves) ? raw.waves.filter((x) => x && x.id) : [],
@@ -266,6 +267,12 @@ export function readDataset(raw) {
   const validScore = n => Number.isInteger(n) && n >= 1 && n <= 10;
   if (raw?.version !== 1 || typeof raw.profile?.userName !== 'string' ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(raw.profile.eveningTime) ||
+      (raw.preferences !== undefined && (!validList(raw.preferences, validPreference) ||
+        new Set(raw.preferences.map(i => i.id)).size !== raw.preferences.length)) ||
+      (raw.gifts !== undefined && (!validList(raw.gifts, validGift) ||
+        new Set(raw.gifts.map(i => i.id)).size !== raw.gifts.length)) ||
+      (raw.morningNotes !== undefined && (!validList(raw.morningNotes, validMorningNote) ||
+        new Set(raw.morningNotes.map(i => i.id)).size !== raw.morningNotes.length)) ||
       (raw.kit !== undefined && (!validList(raw.kit, validKitItem) ||
         new Set(raw.kit.map(i => i.id)).size !== raw.kit.length)) ||
       !validList(raw.fears, f => typeof f.text === 'string' && (f.topic === undefined || f.topic === '' ||
@@ -338,7 +345,8 @@ function mergeArrayById(localArr, remoteArr, deletedMap, mergeFields) {
     byId.set(item.id, prev && mergeFields ? mergeFields(latest, latest === item ? prev : item) : latest);
   }
   return Array.from(byId.values()).sort(
-    (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0)
+    (a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }
 
@@ -392,6 +400,9 @@ export function mergeDatasets(localRaw, remoteRaw) {
   return {
     version: 1,
     profile,
+    preferences: mergeArrayById(local.preferences, remote.preferences, deletedMap),
+    gifts: mergeArrayById(local.gifts, remote.gifts, deletedMap),
+    morningNotes: mergeArrayById(local.morningNotes, remote.morningNotes, deletedMap),
     kit: mergeArrayById(local.kit, remote.kit, deletedMap),
     fears: mergeArrayById(local.fears, remote.fears, deletedMap, mergeFear),
     waves: mergeArrayById(local.waves, remote.waves, deletedMap),

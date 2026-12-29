@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kosha-shell-v6';
+const CACHE_NAME = 'kosha-shell-v7';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -17,6 +17,11 @@ const SHELL_ASSETS = [
   './assets/kosha/disney-sleeping.webp',
   './assets/kosha/disney-worried.webp',
   './js/app.js',
+  './js/calendar.js',
+  './js/companion.js',
+  './js/moments.js',
+  './js/night.js',
+  './js/reminders.js',
   './js/insights.js',
   './js/kit.js',
   './js/kosha-art.js',
@@ -55,4 +60,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(key, { cacheName: CACHE_NAME }).then(cached => cached || fetch(request))
   );
+});
+
+self.addEventListener('notificationclick', event => {
+  if (event.notification.tag !== 'kosha-evening') return;
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(new URL('?view=evening', self.registration.scope).href));
 });

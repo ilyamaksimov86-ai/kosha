@@ -80,6 +80,12 @@ export function renderTangledThreadSvg(progress = 0) {
 
 export function icon(name, size = 20) {
   const paths = {
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 14h2m4 0h2m-8 3h2"/>',
+    gift: '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8m-7-5v13M12 8Q4 8 6 4T12 8Q20 8 18 4T12 8"/>',
+    heart: '<path d="M12 21C9 17 2 14 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 6-7 9-10 13Z"/>',
+    paw: '<ellipse cx="12" cy="16" rx="6" ry="4"/><ellipse cx="5" cy="10" rx="1.6" ry="2.1"/><ellipse cx="10" cy="6" rx="1.6" ry="2.2"/><ellipse cx="15" cy="6" rx="1.6" ry="2.2"/><ellipse cx="20" cy="10" rx="1.6" ry="2.1"/>',
+    rain: '<path d="M6 14a5 5 0 1 1 1-10 6 6 0 0 1 11 4 3 3 0 0 1 0 6M8 16l-1 3m6-3-2 5m7-5-1 3"/>',
+    fire: '<path d="M12 2c2 7-8 8-7 14a7 7 0 0 0 14-1c0-3-1-5-2-6l-2 3c1-5-1-8-3-10Zm0 12q-5 6 0 7 5-1 0-7Z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
     moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
     path: '<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>',

@@ -156,3 +156,133 @@ export function playGentleTone(freq = 396, enabled = true) {
   osc.start(now);
   osc.stop(now + 0.95);
 }
+
+// Speech is opt-in. Only fixed instructions are spoken, never diary entries.
+let utterance = null;
+export function stopGuide() {
+  if (!utterance) return;
+  utterance = null;
+  window.speechSynthesis?.cancel();
+  window.dispatchEvent(new Event('guideend'));
+}
+
+export function guidePlaying() {
+  return Boolean(utterance);
+}
+
+export function speakGuide(text, onUnavailable) {
+  stopGuide();
+  const synth = window.speechSynthesis;
+  if (!synth || !window.SpeechSynthesisUtterance) return onUnavailable();
+  try {
+    const line = new window.SpeechSynthesisUtterance(text);
+    line.lang = 'ru-RU';
+    const voices = synth.getVoices().filter(v => /^ru([-_]|$)/i.test(v.lang));
+    const russian = voices.find(v => v.localService) || voices[0];
+    if (russian) line.voice = russian;
+    line.rate = 0.9;
+    line.volume = 0.72;
+    line.onerror = () => {
+      if (utterance === line) {
+        utterance = null;
+        onUnavailable();
+      }
+    };
+    line.onend = () => {
+      if (utterance === line) {
+        utterance = null;
+        window.dispatchEvent(new Event('guideend'));
+      }
+    };
+    utterance = line;
+    synth.speak(line);
+  } catch {
+    utterance = null;
+    onUnavailable();
+  }
+}
+
+// Generate a stereo texture locally. Sea swells line up at the loop boundary.
+// Smooth both ends of the other noise sources too, so repeats never click.
+export function soundTexture(kind, sampleRate, seconds, random = Math.random) {
+  const samples = new Float32Array(sampleRate * seconds);
+  let bass = 0, soft = 0, crackle = 0, drops = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / sampleRate;
+    const s = random() * 2 - 1;
+    bass += 0.012 * (s - bass);
+    soft += 0.15 * (s - soft);
+    let value;
+    if (kind === 'sea') {
+      const phase = 2 * Math.PI * t / seconds;
+      const swell = (1 - Math.cos(phase * 2 + 0.5 * Math.sin(phase))) / 2;
+      value = (bass * 2.6 + soft * 0.34 + s * swell * 0.045) * (0.12 + 0.88 * swell);
+    } else if (kind === 'fire') {
+      if (random() < 5 / sampleRate) crackle = 0.12 + random() * 0.42;
+      crackle *= 0.996;
+      value = bass * 1.9 + soft * 0.06 + s * crackle;
+    } else {
+      if (random() < 46 / sampleRate) drops = random() * 0.27;
+      drops *= 0.998;
+      value = bass * 0.8 + soft * (0.45 + drops) + s * (0.07 + drops * 0.23);
+    }
+    samples[i] = Math.max(-1, Math.min(1, value)) * Math.min(1, t * 50, (seconds - t) * 50);
+  }
+  return samples;
+}
+
+export function playSoundscape(kind, seconds) {
+  const ctx = getCtx();
+  if (!ctx) throw new Error('Нет доступа к звуку');
+  const volume = ctx.createGain();
+  const now = ctx.currentTime;
+  const end = now + seconds;
+  const level = kind === 'purr' ? 0.075 : 0.32;
+  volume.gain.setValueAtTime(0, now);
+  volume.gain.linearRampToValueAtTime(level, now + Math.min(1, seconds / 3));
+  volume.gain.setValueAtTime(level, end - Math.min(12, seconds / 3));
+  volume.gain.linearRampToValueAtTime(0, end);
+  volume.connect(ctx.destination);
+  let source;
+  if (kind === 'purr') {
+    // A separate purr for sleep, with a scheduled stop even if JS timers stall.
+    const filter = ctx.createBiquadFilter();
+    filter.frequency.value = 155;
+    filter.connect(volume);
+    const motor = ctx.createGain();
+    motor.connect(filter);
+    const mod = ctx.createOscillator();
+    const depth = ctx.createGain();
+    depth.gain.value = 0.48;
+    mod.frequency.value = 0.27;
+    mod.connect(depth);
+    depth.connect(motor.gain);
+    mod.start();
+    mod.stop(end);
+    source = ctx.createOscillator();
+    source.type = 'sawtooth';
+    source.frequency.value = 27;
+    source.connect(motor);
+    source.onended = () => { mod.stop(); volume.disconnect(); };
+  } else {
+    const rate = 24000;
+    const buffer = ctx.createBuffer(2, rate * 16, rate);
+    for (let ch = 0; ch < 2; ch++) buffer.copyToChannel(soundTexture(kind, rate, 16), ch);
+    source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(volume);
+    source.onended = () => volume.disconnect();
+  }
+  source.start();
+  source.stop(end);
+  return () => {
+    const t = ctx.currentTime;
+    if (t >= end) return;
+    const v = volume.gain.value;
+    volume.gain.cancelScheduledValues(t);
+    volume.gain.setValueAtTime(v, t);
+    volume.gain.linearRampToValueAtTime(0, t + 0.22);
+    source.stop(t + 0.23);
+  };
+}

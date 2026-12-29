@@ -34,6 +34,14 @@ test('offline install includes local assets, respects /kosha/ scope and preserve
     handlers[name]({waitUntil:capture});
     await result;
   }
+  for (const module of ['moments','calendar','night','companion','reminders','audio']) {
+    assert.ok(entries.has(scope+'js/'+module+'.js'));
+  }
+  let opened;
+  self.clients.openWindow = url => { opened = url; };
+  handlers.notificationclick({notification:{tag:'kosha-evening',close(){}},waitUntil:capture});
+  await result;
+  assert.equal(opened,scope+'?view=evening');
   assert.deepEqual(deleted, ['kosha-shell-v3']);
   for (const [path, expected] of [['','index.html'],['js/app.js','js/app.js'],
     ['js/kit.js','js/kit.js'],['js/insights.js','js/insights.js'],['styles.css','styles.css']]) {

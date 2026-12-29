@@ -1,3 +1,9 @@
+import { giveGift, greeting, preference, setPreference, shiftDay, weekStart } from './moments.js';
+import { journalScreen, bindJournal } from './calendar.js';
+import { nightScreen, morningCard, bindNight, stopNight } from './night.js';
+import { companionGift, giftsScreen, reward, bindGifts } from './companion.js';
+import { bindReminders, checkReminder, reminderSettings } from './reminders.js';
+import { speakGuide, stopGuide } from './audio.js';
 import { renderKit, bindKit } from './kit.js';
 import { EXERCISES, TOPICS, favorites, practiceStats, similarFears, suggestedPractice, topicStats } from './insights.js';
 import {
@@ -50,7 +56,12 @@ const state = {
   data: loadLocalData(),
   sync: loadSyncSettings(),
   syncStatus: 'idle', // idle | syncing | synced | error
-  route: 'home', // onboarding | home | fear | wave | butterflies | capsule | evening | path | settings
+  route: 'home',
+  nightFrom: 'home',
+  nightDraft: '',
+  journalFrom: 'path',
+  calendarDay: dateKey(),
+  monday: shiftDay(weekStart(dateKey()), -7),
   koshaPhrase: '',
   koshaMoodTemp: '',
   onboardingStep: 0,
@@ -139,6 +150,8 @@ function showToast(msg, { isError = false, ms = 2600 } = {}) {
 
 function setTheme(theme) {
   appEl.classList.remove('theme-wave', 'theme-evening');
+  appEl.classList.toggle('theme-night', theme === 'night');
+  document.documentElement.classList.toggle('night-sky', theme === 'night');
   let color = '#FAF5EE';
   if (theme === 'wave') {
     appEl.classList.add('theme-wave');
@@ -147,6 +160,7 @@ function setTheme(theme) {
     appEl.classList.add('theme-evening');
     color = '#F3F6F1';
   }
+  if (theme === 'night') color = '#161b2d';
   if (metaTheme) metaTheme.setAttribute('content', color);
 }
 
@@ -192,7 +206,7 @@ async function performPullAndMerge({ silent = true, candidate = null } = {}) {
       showToast('Не удалось сохранить настройки на устройстве', { isError: true });
     } else if (!silent) showToast('Синхронизировано с GitHub');
     if (state.route === 'evening' && !state.capsuleDraft.dirty) loadCapsuleDraft();
-    if (['home', 'path', 'evening', 'settings', 'kit'].includes(state.route) &&
+    if (['home', 'path', 'evening', 'settings', 'kit', 'gifts', 'calendar', 'letters'].includes(state.route) &&
         (!silent || !appEl.querySelector('input:focus, textarea:focus, details[open]'))) render();
   } catch (err) {
     if (state.sync !== previous) return;
@@ -231,7 +245,18 @@ function updateSyncButtonIndicators() {
   });
 }
 
+const stoneIntro = 'Почувствуй опору под ногами. Удерживай камень, сколько хочется. Потом найди пять вещей, которые видишь.';
+
+function guideUnavailable() {
+  if (!preference(state.data,'voice')) return;
+  setPreference(state.data,'voice',false);
+  persistLocal();
+  if (state.route === 'wave') render();
+  showToast('Русский голос недоступен. Проверь настройки речи на устройстве.', { isError:true });
+}
+
 function cleanupWaveTimers() {
+  stopGuide();
   clearTimeout(breathTimer);
   breathTimer = null;
   clearInterval(waveElapsedTimer);
@@ -259,6 +284,13 @@ function cleanupSpeech() {
 
 function navigate(route) {
   toastRoot.replaceChildren();
+  if (state.route === 'night' && route !== 'night') stopNight();
+  if (route === 'night') state.nightFrom = state.route;
+  if (['letters','calendar'].includes(route) && !['letters','calendar'].includes(state.route)) {
+    state.journalFrom = state.route;
+    state.calendarDay = dateKey();
+    state.monday = shiftDay(weekStart(dateKey()), -7);
+  }
   if (state.route === 'wave' && route !== 'wave' && route !== 'kit') cleanupWaveTimers();
   if (state.route === 'fear' && route !== 'fear') cleanupSpeech();
   if (route === 'settings') state.settingsFrom = state.route;
@@ -353,6 +385,8 @@ function resumePractice(id) {
   if (w.breathActive) {
     trackExercise(id);
     runBreathCycle();
+  } else if (id === 'stone' && preference(state.data,'voice')) {
+    speakGuide(stoneIntro,guideUnavailable);
   }
   startWaveTimer();
   render();
@@ -580,9 +614,10 @@ function renderHome() {
   const todayCapsule = latestCapsule();
   const insight = getLatestInsight();
   const name = (state.data.profile.userName || '').trim();
-  const koshaMood = state.koshaMoodTemp || 'calm';
+  const hello = greeting(state.data);
+  const koshaMood = state.koshaMoodTemp || hello.mood;
 
-  const subtitle = state.koshaPhrase || (name ? `Я рядом, ${name}. Можешь погладить меня.` : 'Я рядом. Можешь погладить меня.');
+  const subtitle = state.koshaPhrase || hello.line;
 
   return `
 <main class="screen">
@@ -600,14 +635,17 @@ function renderHome() {
   </header>
 
   <div>
-    <h1 class="display-title">Привет, я <span class="accent">Коша</span>.</h1>
+    <h1 class="display-title">${hello.title}${name ? `, <span class="accent">${esc(name)}</span>` : ''}.</h1>
     <p class="subtitle" role="status">${esc(subtitle)}</p>
   </div>
 
-  <div class="kosha-stage">
+  <div class="kosha-stage companion ${hello.period}${state.koshaMoodTemp ? ' petted' : ''}">
     <div class="kosha-ring r2"></div>
     <div class="kosha-ring r1"></div>
     ${renderButterfliesOrbit(bfDone, 108)}
+    ${hello.period === 'day' ? `<span class="playmate">${renderButterflyIcon('#ce895f',24)}</span>` : ''}
+    ${state.koshaMoodTemp ? `<span class="pet-spark">${icon('heart',28)}</span>` : ''}
+    ${companionGift(state.data)}
     <button type="button" class="kosha-tap" data-pet-kosha aria-label="Погладить Кошу Москву">
       ${renderKosha({ mood: koshaMood, size: 190 })}
     </button>
@@ -641,6 +679,11 @@ function renderHome() {
     </button>
   </div>
 
+  <div class="home-links">
+    <button type="button" data-nav="night">${icon('moon',17)} Уснуть с Кошей</button>
+    <button type="button" data-nav="gifts">${icon('gift',17)} Подарки</button>
+  </div>
+  ${morningCard(state.data,esc)}
   ${dueCount ? `<button type="button" class="btn btn-secondary btn-full mt-12" data-nav="evening">Вечер · к проверке ${dueCount}</button>` : ''}
 
   ${insight ? `
@@ -971,6 +1014,9 @@ function renderWaveFlow() {
   </div>
 
   ${practiceBody}
+  ${w.practice !== 'grid' ? `<button type="button" class="guide-button" data-guide aria-pressed="${preference(state.data,'voice')}">
+    ${icon('mic',16)} Голос Коши · ${preference(state.data,'voice') ? 'вкл' : 'выкл'}
+  </button>` : ''}
 
   <div class="flow-footer">
     <button type="button" class="btn btn-primary btn-full" data-wave-goto-after>Оценить, как сейчас</button>
@@ -1242,6 +1288,7 @@ function renderEvening() {
   </div>
 
   ${content}
+  <button type="button" class="btn btn-secondary mt-16" data-nav="night">${icon('moon',17)} Уснуть с Кошей</button>
 </main>
 ${renderBottomNav('evening')}`;
 }
@@ -1364,7 +1411,10 @@ function renderPath() {
   </header>
 
   <h1 class="page-title">Мой путь</h1>
-  <p class="subtitle">Здесь собраны твои наблюдения, планы и записи.</p>
+  <div class="home-links journal-links">
+    <button type="button" data-nav="calendar">${icon('calendar',17)} Календарь</button>
+    <button type="button" data-nav="letters">${icon('mail',17)} Письма Коши</button>
+  </div>
 
   <div class="card mt-16">
     <div class="row-between">
@@ -1580,6 +1630,7 @@ function renderSettings() {
     </div>
   </div>
 
+  ${reminderSettings(state.data,icon)}
   <div class="card">
     <h2 class="section-title">Синхронизация GitHub</h2>
     <div class="${statusClass} mt-12">${esc(statusText)}</div>
@@ -1624,7 +1675,7 @@ function renderSettings() {
 
   <div class="card">
     <h2 class="section-title">Резервная копия</h2>
-    <p class="small muted">JSON содержит весь дневник и аптечку, включая фото, сообщения и номер близкого. Храни файл в надёжном месте.</p>
+    <p class="small muted">JSON содержит дневник, ночные записки и аптечку, включая фото, сообщения и номер близкого. Храни файл в надёжном месте.</p>
     <div class="stack-sm mt-12">
       <button type="button" class="btn btn-secondary btn-full" data-export-json>
         ${icon('download', 16)} Экспорт JSON
@@ -1657,6 +1708,19 @@ function render() {
   appEl.dataset.route = state.route;
   appEl.classList.toggle('new-screen', changed);
   switch (state.route) {
+    case 'night':
+      setTheme('night');
+      appEl.innerHTML = nightScreen(state,renderKosha,esc);
+      break;
+    case 'gifts':
+      setTheme('home');
+      appEl.innerHTML = giftsScreen(state.data,renderKosha);
+      break;
+    case 'calendar':
+    case 'letters':
+      setTheme('home');
+      appEl.innerHTML = journalScreen(state,esc);
+      break;
     case 'kit':
       setTheme('home');
       appEl.innerHTML = renderKit(state.data.kit, esc, isGitHubConfigured(state.sync), state.kitFrom === 'wave');
@@ -1723,6 +1787,22 @@ function render() {
 }
 
 function bindDynamicHandlers() {
+  const actions = { state, persist:persistLocal, render, toast:showToast };
+  bindGifts(appEl,actions);
+  bindNight(appEl,actions);
+  bindJournal(appEl,state,render);
+  bindReminders(appEl,actions);
+  appEl.querySelector('[data-guide]')?.addEventListener('click', () => {
+    const on = !preference(state.data,'voice');
+    setPreference(state.data,'voice',on);
+    persistLocal();
+    render();
+    if (!on) return stopGuide();
+    const w = state.waveDraft;
+    if (w.practice === 'breath' && w.breathActive) speakGuide(w.phaseLabel,guideUnavailable);
+    else speakGuide(w.practice === 'stone' ? stoneIntro :
+      'Я рядом. Нажми на кнопку, когда захочешь начать.', guideUnavailable);
+  });
   if (state.route === 'kit') {
     bindKit(appEl, {
       state, persist: persistLocal, render, toast: showToast,
@@ -1784,6 +1864,7 @@ function bindDynamicHandlers() {
   appEl.querySelector('[data-pet-kosha]')?.addEventListener('click', () => {
     const phrase = KOSHA_PHRASES[Math.floor(Math.random() * KOSHA_PHRASES.length)];
     state.koshaPhrase = phrase;
+    if (reward(state.data,'leaf',showToast)) persistLocal();
     state.koshaMoodTemp = 'happy';
     playSoftPurrBurst(state.data.profile.soundEnabled);
     triggerHaptic(18, state.data.profile.hapticEnabled);
@@ -1985,6 +2066,9 @@ function bindDynamicHandlers() {
       cleanupWaveTimers();
       startWaveTimer();
       state.waveDraft.practice = btn.dataset.wavePractice;
+      if (state.waveDraft.practice === 'stone' && preference(state.data,'voice')) {
+        speakGuide(stoneIntro,guideUnavailable);
+      }
       if (state.waveDraft.practice === 'grid' && state.waveDraft.gridNumbers.length === 0) {
         state.waveDraft.gridNumbers = shuffled16();
       }
@@ -2006,6 +2090,7 @@ function bindDynamicHandlers() {
       clearTimeout(breathTimer);
       breathTimer = null;
       state.waveDraft.breathActive = false;
+      stopGuide();
       state.waveDraft.phaseLabel = 'Пауза';
       render();
     } else {
@@ -2099,6 +2184,10 @@ function bindDynamicHandlers() {
       trackExercise('stone');
       const idx = Number(btn.dataset.groundCheck);
       state.waveDraft.groundChecks[idx] = !state.waveDraft.groundChecks[idx];
+      if (state.waveDraft.groundChecks[idx] && preference(state.data,'voice')) {
+        const next = appEl.querySelectorAll('[data-ground-check]')[state.waveDraft.groundChecks.indexOf(false)];
+        speakGuide(next?.textContent.trim() || 'Я рядом. Можно отдохнуть.',guideUnavailable);
+      }
       triggerHaptic(10, state.data.profile.hapticEnabled);
       render();
     });
@@ -2133,6 +2222,7 @@ function bindDynamicHandlers() {
       createdAt: now,
       updatedAt: now,
     });
+    if (state.waveDraft.exercises.length) reward(state.data,'shell',showToast);
     persistLocal();
     state.waveDraft.step = 4;
     render();
@@ -2162,6 +2252,7 @@ function bindDynamicHandlers() {
         completedAt: nowDone ? prev.completedAt || now : 0,
         updatedAt: now,
       };
+      if (nowDone) reward(state.data,'feather',showToast);
       persistLocal();
       triggerHaptic(nowDone ? [20, 40, 20] : 12, state.data.profile.hapticEnabled);
       if (!wasDone && nowDone) {
@@ -2205,6 +2296,7 @@ function bindDynamicHandlers() {
     };
     if (existing) Object.assign(existing, capsule);
     else state.data.capsules.unshift(capsule);
+    const firstFlower = giveGift(state.data,'flower');
     state.capsuleDraft.base = now;
     state.capsuleDraft.dirty = false;
     persistLocal();
@@ -2213,7 +2305,7 @@ function bindDynamicHandlers() {
       state.eveningTab = 'checks';
       render();
     }
-    if (!state.storageError) showToast('Капсула дня сохранена');
+    if (!state.storageError) showToast(firstFlower ? 'Капсула сохранена. Москва принесла ромашку!' : 'Капсула дня сохранена');
   });
 
   appEl.querySelectorAll('[data-evening-tab]').forEach(btn => {
@@ -2345,6 +2437,7 @@ function bindDynamicHandlers() {
         return;
       }
       state.data.profile.eveningTime = prefTime.value;
+      document.getElementById('reminder-time').textContent = prefTime.value;
       state.data.profile.updatedAt = Date.now();
       persistLocal();
     });
@@ -2374,7 +2467,7 @@ function bindDynamicHandlers() {
       showToast('Укажи репозиторий и токен GitHub', { isError: true });
       return;
     }
-    if (!window.confirm(`Объединить записи этого устройства с ${candidate.ghRepo}/${candidate.ghPath}? Дневник и аптечка, включая номер, сообщения и фото, будут видны всем с доступом к репозиторию.`)) return;
+    if (!window.confirm(`Объединить записи этого устройства с ${candidate.ghRepo}/${candidate.ghPath}? Дневник, ночные записки и аптечка, включая номер, сообщения и фото, будут видны всем с доступом к репозиторию.`)) return;
     clearTimeout(pushTimer);
     void performPullAndMerge({ silent: false, candidate });
   });
@@ -2482,6 +2575,10 @@ function runBreathCycle() {
     if (!state.waveDraft.breathActive || state.route !== 'wave' || state.waveDraft.step !== 2) return;
     const phase = phases[idx % phases.length];
     state.waveDraft.phaseLabel = phase.label;
+    if (preference(state.data,'voice')) {
+      const cue = ['Вдох', state.waveDraft.breathMode === 'sigh' ? 'Ещё' : 'Пауза', 'Мягкий выдох'][idx % 3];
+      speakGuide(cue,guideUnavailable);
+    }
     const lbl = document.getElementById('breath-phase');
     if (lbl) lbl.textContent = phase.label;
     triggerHaptic(14, state.data.profile.hapticEnabled);
@@ -2552,6 +2649,12 @@ function toggleVoiceInput(btn) {
 /* ---------- Boot ---------- */
 
 async function boot() {
+  const url = new URL(location.href);
+  if (url.searchParams.get('view') === 'evening' && state.data.profile.onboardingDone) {
+    state.route = 'evening';
+    loadCapsuleDraft();
+    history.replaceState(null,'',url.pathname);
+  }
   if (location.hash.startsWith('#pair=')) {
     history.replaceState(null, '', location.pathname + location.search);
     showToast('Введи токен в настройках. Подключение по старой ссылке отключено.', { ms: 6000 });
@@ -2564,9 +2667,37 @@ async function boot() {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
+  window.addEventListener('guideend', () => {
+    const guide = appEl.querySelector('[data-night-guide]');
+    if (guide) {
+      guide.setAttribute('aria-pressed','false');
+      guide.querySelector('span').textContent = 'Послушать Кошу';
+    }
+  });
+  let lastHour = new Date().getHours();
+  const tick = () => {
+    if (document.hidden) return;
+    const hour = new Date().getHours();
+    if (hour !== lastHour && state.route === 'home') render();
+    lastHour = hour;
+    void checkReminder(state,showToast);
+  };
+  tick();
+  setInterval(tick, 15000);
+  window.addEventListener('pagehide', () => {
+    if (state.route === 'night') stopNight();
+    if (state.route === 'wave' && state.waveDraft.step === 2) pausePractice();
+  });
+  window.addEventListener('pageshow', e => {
+    if (!e.persisted) return;
+    if (state.route === 'wave' && state.waveDraft.step === 2) resumePractice();
+    else render();
+  });
+
   // Sync on return to app / coming back online
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
+    tick();
     if (state.route === 'home' || (state.route === 'evening' && state.eveningTab === 'checks' &&
         !appEl.querySelector('input:focus, details[open]'))) render();
     if (isGitHubConfigured(state.sync)) void performPullAndMerge();
@@ -2577,3 +2708,18 @@ async function boot() {
 }
 
 void boot();
+
+// Some touch browsers ignore viewport zoom limits. Preserve single-finger
+// scrolling, native form editing, and the browser's accessibility shortcuts.
+for (const type of ['gesturestart','gesturechange']) {
+  document.addEventListener(type, event => event.preventDefault(), { passive:false });
+}
+document.addEventListener('touchmove', event => {
+  if (event.touches.length > 1 && event.cancelable) event.preventDefault();
+}, { passive:false });
+appEl.addEventListener('wheel', event => {
+  if (event.ctrlKey && event.cancelable) event.preventDefault();
+}, { passive:false });
+appEl.addEventListener('selectstart', event => {
+  if (!event.target.closest?.('input,textarea,[contenteditable="true"]')) event.preventDefault();
+});
