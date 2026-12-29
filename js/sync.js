@@ -2,7 +2,7 @@
 // Mirrors the workout-diary sync architecture: talks directly to api.github.com
 // using a user-supplied fine-grained PAT stored strictly in device localStorage.
 
-import { mergeDatasets, normalizeData } from './data.js';
+import { mergeDatasets, normalizeData, readDataset } from './data.js';
 
 function utf8ToBase64(str) {
   const bytes = new TextEncoder().encode(str);
@@ -18,22 +18,15 @@ function base64ToUtf8(b64) {
   return new TextDecoder().decode(bytes);
 }
 
-function toBase64Url(str) {
-  return utf8ToBase64(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function fromBase64Url(b64url) {
-  const normalized = String(b64url).replace(/-/g, '+').replace(/_/g, '/');
-  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
-  return base64ToUtf8(normalized + pad);
-}
-
 export function isGitHubConfigured(settings) {
   return Boolean((settings?.ghToken || '').trim() && (settings?.ghRepo || '').trim());
 }
 
 async function ghFetch(token, path, options = {}) {
   return fetch(`https://api.github.com${path}`, {
+    cache: 'no-store',
+    redirect: 'error',
+    signal: AbortSignal.timeout(20000),
     ...options,
     headers: {
       Accept: 'application/vnd.github+json',
@@ -53,19 +46,23 @@ function encodeRepoPath(filePath) {
     .join('/');
 }
 
-export async function testGitHubConnection(settings) {
+async function testGitHubConnection(settings) {
   const repo = (settings?.ghRepo || '').trim();
   const token = (settings?.ghToken || '').trim();
   if (!repo || !token) throw new Error('Укажите репозиторий и токен GitHub.');
+  if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repo) ||
+      repo.split('/').concat((settings.ghPath || 'data.json').split('/')).some(s => !s.trim() || /^\.{1,2}$/.test(s.trim()))) {
+    throw new Error('Проверь имя репозитория и путь к файлу.');
+  }
   const res = await ghFetch(token, `/repos/${repo}`);
   if (res.status === 401) throw new Error('Токен не принят (HTTP 401). Проверьте, что он не истёк.');
   if (res.status === 404) throw new Error('Репозиторий не найден или токену не дан доступ к нему.');
   if (!res.ok) throw new Error(`GitHub ответил HTTP ${res.status}.`);
   const info = await res.json();
-  return { fullName: info.full_name, isPrivate: Boolean(info.private) };
+  if (info.private !== true) throw new Error('Для дневника нужен приватный репозиторий GitHub.');
 }
 
-export async function pullRemoteDataset(settings) {
+async function pullRemoteDataset(settings) {
   const repo = settings.ghRepo.trim();
   const filePath = encodeRepoPath(settings.ghPath || 'data.json');
   const res = await ghFetch(settings.ghToken, `/repos/${repo}/contents/${filePath}?t=${Date.now()}`);
@@ -76,114 +73,40 @@ export async function pullRemoteDataset(settings) {
     throw new Error(`GitHub HTTP ${res.status}`);
   }
   const meta = await res.json();
-  if (!meta.content) throw new Error('Пустой файл в GitHub');
-  const payload = normalizeData(JSON.parse(base64ToUtf8(meta.content)));
+  if (!meta.content || !meta.sha) throw new Error('Не удалось прочитать файл в GitHub. Запись отменена.');
+  const payload = readDataset(JSON.parse(base64ToUtf8(meta.content)));
   return { status: 'ok', sha: meta.sha || '', payload };
 }
 
-export async function pushRemoteDataset(settings, localData, { forceOverwrite = false } = {}) {
-  const repo = settings.ghRepo.trim();
-  const filePath = encodeRepoPath(settings.ghPath || 'data.json');
-
-  let currentSha = '';
-  let dataToWrite = normalizeData(localData);
-
-  const headRes = await ghFetch(settings.ghToken, `/repos/${repo}/contents/${filePath}?t=${Date.now()}`);
-  if (headRes.ok) {
-    const meta = await headRes.json();
-    currentSha = meta.sha || '';
-    if (!forceOverwrite && settings.ghRemoteSha && currentSha && currentSha !== settings.ghRemoteSha) {
-      const remotePayload = meta.content ? normalizeData(JSON.parse(base64ToUtf8(meta.content))) : null;
-      if (remotePayload) {
-        dataToWrite = mergeDatasets(localData, remotePayload);
-      }
-    }
-  } else if (headRes.status !== 404) {
-    throw new Error(`GitHub HTTP ${headRes.status}`);
-  }
-
-  const envelope = {
-    ...dataToWrite,
-    _sync: {
-      updated_at: Date.now(),
-      app: 'kosha',
-    },
-  };
-  const content = utf8ToBase64(JSON.stringify(envelope, null, 2));
-  const summaryCount = (dataToWrite.fears || []).length;
-  const putRes = await ghFetch(settings.ghToken, `/repos/${repo}/contents/${filePath}`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      message: `Kosha sync (${summaryCount} records)`,
-      content,
-      ...(currentSha ? { sha: currentSha } : {}),
-    }),
-  });
-
-  if (putRes.status === 409) {
-    // Race condition: re-pull, merge, and try once more.
-    const latest = await pullRemoteDataset(settings);
-    const merged = latest.payload ? mergeDatasets(dataToWrite, latest.payload) : dataToWrite;
-    const retryEnvelope = {
-      ...merged,
-      _sync: { updated_at: Date.now(), app: 'kosha' },
-    };
-    const retryRes = await ghFetch(settings.ghToken, `/repos/${repo}/contents/${filePath}`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        message: `Kosha sync merged (${(merged.fears || []).length} records)`,
-        content: utf8ToBase64(JSON.stringify(retryEnvelope, null, 2)),
-        ...(latest.sha ? { sha: latest.sha } : {}),
-      }),
-    });
-    if (!retryRes.ok) throw new Error(`HTTP ${retryRes.status}`);
-    const retryJson = await retryRes.json();
-    return { status: 'merged', sha: retryJson?.content?.sha || latest.sha, data: merged };
-  }
-
-  if (!putRes.ok) {
-    const errText = await putRes.text().catch(() => '');
-    throw new Error(`HTTP ${putRes.status}${errText ? ': ' + errText.slice(0, 90) : ''}`);
-  }
-  const putJson = await putRes.json();
-  const newSha = putJson?.content?.sha || currentSha;
-  return { status: 'ok', sha: newSha, data: dataToWrite };
-}
-
+// Read and merge before every write, including first connection and reconnect after offline edits.
 export async function syncPullAndMerge(settings, localData) {
-  const pulled = await pullRemoteDataset(settings);
-  if (pulled.status === 'not_found' || !pulled.payload) {
-    const pushed = await pushRemoteDataset({ ...settings, ghRemoteSha: '' }, localData, { forceOverwrite: true });
-    return { status: 'initialized', sha: pushed.sha, data: pushed.data };
+  let data = normalizeData(localData);
+  const path = `/repos/${settings.ghRepo.trim()}/contents/${encodeRepoPath(settings.ghPath)}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await testGitHubConnection(settings);
+    const { payload, sha } = await pullRemoteDataset(settings);
+    if (payload) {
+      data = mergeDatasets(data, payload);
+      if (JSON.stringify(data) === JSON.stringify(payload)) return { sha, data };
+    }
+    const content = utf8ToBase64(JSON.stringify({
+      ...data, _sync: { updated_at: Date.now(), app: 'kosha' },
+    }, null, 2));
+    const res = await ghFetch(settings.ghToken, path, {
+      method: 'PUT',
+      body: JSON.stringify({ message: 'Kosha sync', content, ...(sha ? { sha } : {}) }),
+    });
+    if (!attempt && (res.status === 409 || (res.status === 422 && !sha))) continue;
+    if (!res.ok) throw new Error(`Не удалось сохранить в GitHub (HTTP ${res.status}).`);
+    const result = await res.json();
+    return { sha: result.content.sha, data };
   }
-  const merged = mergeDatasets(localData, pulled.payload);
-  return { status: 'ok', sha: pulled.sha, data: merged };
 }
 
-export function createPairingUrl(settings, baseUrl = window.location.href.split('#')[0]) {
-  const payload = {
-    r: (settings?.ghRepo || '').trim(),
-    p: (settings?.ghPath || 'data.json').trim(),
-    t: (settings?.ghToken || '').trim(),
-  };
-  return `${baseUrl}#pair=${toBase64Url(JSON.stringify(payload))}`;
-}
-
-export function parsePairingHash() {
-  const hash = window.location.hash || '';
-  if (!hash.startsWith('#pair=')) return null;
-  try {
-    const encoded = hash.slice('#pair='.length);
-    const parsed = JSON.parse(fromBase64Url(encoded));
-    if (!parsed || !parsed.t || !parsed.r) return null;
-    // Immediately strip token from URL bar so it never stays in browser history.
-    history.replaceState(null, '', window.location.pathname + window.location.search);
-    return {
-      ghRepo: String(parsed.r).trim(),
-      ghPath: String(parsed.p || 'data.json').trim(),
-      ghToken: String(parsed.t).trim(),
-    };
-  } catch {
-    return null;
-  }
+// The phone must supply its own token. Never put credentials in a shareable link.
+export function createPairingUrl(baseUrl = window.location.href) {
+  const url = new URL(baseUrl);
+  url.hash = '';
+  url.search = '';
+  return url.href;
 }
