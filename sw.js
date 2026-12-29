@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kosha-shell-v3';
+const CACHE_NAME = 'kosha-shell-v5';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -25,7 +25,7 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 
@@ -33,7 +33,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('kosha-shell-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -45,39 +45,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   // Never cache GitHub API or sync requests.
-  if (url.hostname === 'api.github.com' || url.hostname.endsWith('github.com')) return;
+  if (!url.href.startsWith(self.registration.scope)) return;
 
-  // Navigation: network-first with cached shell fallback.
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match('./index.html'))
-    );
-    return;
-  }
-
-  // Same-origin static assets: stale-while-revalidate.
-  if (url.origin === self.location.origin) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        const fetched = fetch(request)
-          .then((res) => {
-            if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || fetched;
-      })
-    );
-  }
+  // Use a single versioned bundle, including when offline. Never mix modules
+  // from different releases or search another app's caches on this origin.
+  const key = request.mode === 'navigate' ? './index.html' : request;
+  event.respondWith(
+    caches.match(key, { cacheName: CACHE_NAME }).then(cached => cached || fetch(request))
+  );
 });

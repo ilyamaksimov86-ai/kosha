@@ -175,7 +175,7 @@ export function dateKey(ts = Date.now()) {
 }
 
 export function createDefaultPlans() {
-  const now = Date.now();
+  const now = 0; // Starter plans must never supersede a deletion on another device.
   return [
     {
       id: 'plan_default_1',
@@ -255,6 +255,28 @@ export function normalizeData(raw) {
   };
 }
 
+// Reject incomplete or unrelated files before replacing or syncing a diary.
+export function readDataset(raw) {
+  const validList = (items, validate) => Array.isArray(items) && items.every(item =>
+    typeof item?.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(item.id) && validate(item));
+  const validScore = n => Number.isInteger(n) && n >= 1 && n <= 10;
+  if (raw?.version !== 1 || typeof raw.profile?.userName !== 'string' ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(raw.profile.eveningTime) ||
+      !validList(raw.fears, f => typeof f.text === 'string' &&
+        ['pending', 'no', 'partial', 'yes'].includes(f.status) &&
+        Number.isFinite(f.probability) && f.probability >= 0 && f.probability <= 100) ||
+      !validList(raw.waves, w => validScore(w.beforeScore) && validScore(w.afterScore) &&
+        Array.isArray(w.bodyParts) && w.bodyParts.every(id => BODY_PARTS.some(p => p.id === id))) ||
+      !validList(raw.plans, p => typeof p.trigger === 'string' && typeof p.action === 'string') ||
+      !validList(raw.capsules, c => typeof c.dateKey === 'string' && typeof c.note === 'string') ||
+      !validList(raw.deletedIds, d => Number.isFinite(d.deletedAt)) ||
+      !raw.butterflies || typeof raw.butterflies !== 'object' || Array.isArray(raw.butterflies) ||
+      !Object.entries(raw.butterflies).every(([k,v]) => /^([1-9]|10)$/.test(k) && Array.isArray(v?.checks))) {
+    throw new Error('Неверный формат данных Коши. Проверь файл.');
+  }
+  return normalizeData(raw);
+}
+
 export function loadLocalData() {
   try {
     const raw = localStorage.getItem(DATA_STORAGE_KEY);
@@ -268,8 +290,9 @@ export function loadLocalData() {
 export function saveLocalData(data) {
   try {
     localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(data));
+    return true;
   } catch {
-    // storage full or unavailable
+    return false;
   }
 }
 
@@ -286,8 +309,9 @@ export function loadSyncSettings() {
 export function saveSyncSettings(settings) {
   try {
     localStorage.setItem(SYNC_SETTINGS_KEY, JSON.stringify(settings));
+    return true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
@@ -297,7 +321,7 @@ function mergeArrayById(localArr, remoteArr, deletedMap) {
     if (!item || !item.id) continue;
     const deletedAt = deletedMap.get(item.id) || 0;
     const itemTs = Number(item.updatedAt || item.createdAt || 0);
-    if (deletedAt > itemTs) continue;
+    if (deletedAt && (item.id.startsWith('plan_default_') || deletedAt >= itemTs)) continue;
     const prev = byId.get(item.id);
     if (!prev || itemTs >= Number(prev.updatedAt || prev.createdAt || 0)) {
       byId.set(item.id, item);
@@ -328,11 +352,13 @@ export function mergeDatasets(localRaw, remoteRaw) {
   // Merge profile by newest updatedAt (preserve onboardingDone if true on either side when user already started).
   const localProfileTs = Number(local.profile.updatedAt || 0);
   const remoteProfileTs = Number(remote.profile.updatedAt || 0);
-  const baseProfile = remoteProfileTs > localProfileTs ? remote.profile : local.profile;
+  const baseProfile = local.profile.onboardingDone !== remote.profile.onboardingDone
+    ? (remote.profile.onboardingDone ? remote.profile : local.profile)
+    : (remoteProfileTs > localProfileTs ? remote.profile : local.profile);
   const profile = {
     ...baseProfile,
     onboardingDone: Boolean(local.profile.onboardingDone || remote.profile.onboardingDone),
-    updatedAt: Math.max(localProfileTs, remoteProfileTs),
+    updatedAt: baseProfile.updatedAt,
   };
 
   // Merge butterflies dictionary by newest updatedAt per task id.
@@ -364,7 +390,7 @@ export function computeCheckTimestamp(horizonId, eveningTime = '21:00', now = Da
     const d = new Date(now);
     d.setHours(h, m, 0, 0);
     if (d.getTime() <= now) {
-      return now + 2 * 60 * 60 * 1000;
+      return now;
     }
     return d.getTime();
   }
@@ -391,7 +417,7 @@ export function computeRealityStats(fears) {
   const avgProb = checked.length
     ? Math.round(checked.reduce((sum, f) => sum + Number(f.probability || 0), 0) / checked.length)
     : 0;
-  const notHappenedPct = checked.length ? Math.round((noCount / checked.length) * 100) : 91;
+  const notHappenedPct = checked.length ? Math.round((noCount / checked.length) * 100) : null;
   return {
     totalChecked: checked.length,
     noCount,
