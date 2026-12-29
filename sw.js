@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kosha-shell-v2';
+const CACHE_NAME = 'kosha-shell-v3';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,14 @@ const SHELL_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './assets/kosha/pixar-calm.webp',
+  './assets/kosha/pixar-happy.webp',
+  './assets/kosha/pixar-sleeping.webp',
+  './assets/kosha/pixar-worried.webp',
+  './assets/kosha/disney-calm.webp',
+  './assets/kosha/disney-happy.webp',
+  './assets/kosha/disney-sleeping.webp',
+  './assets/kosha/disney-worried.webp',
   './js/app.js',
   './js/kosha-art.js',
   './js/audio.js',

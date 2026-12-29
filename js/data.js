@@ -211,6 +211,7 @@ export function createInitialData() {
       onboardingDone: false,
       soundEnabled: false,
       hapticEnabled: true,
+      artStyle: 'pixar',
       dismissedInsightId: '',
       updatedAt: now,
     },
@@ -242,6 +243,7 @@ export function normalizeData(raw) {
     profile: {
       ...base.profile,
       ...(raw.profile && typeof raw.profile === 'object' ? raw.profile : {}),
+      artStyle: raw.profile?.artStyle === 'disney' ? 'disney' : 'pixar',
       updatedAt: Number(raw.profile?.updatedAt || base.profile.updatedAt),
     },
     fears: Array.isArray(raw.fears) ? raw.fears.filter((x) => x && x.id) : [],

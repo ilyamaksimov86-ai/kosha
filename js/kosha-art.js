@@ -1,276 +1,29 @@
 // Visual art & icon module for Коша — authentic Bengal cat (Москва).
-// Features warm golden-amber coat, tapered organic forehead 'M' & scarab markings,
-// two-tone dark-rimmed leopard rosettes, cream muzzle/eye rings, sleek mascara lines,
-// emerald-green almond eyes, brick-red outlined nose, tucked paws, and ringed tail.
+// Supports two portrait styles derived from real photos of Moskva:
+// 'pixar' (warm 3D CGI) and 'disney' (classic 2D hand-drawn).
 
 import { BUTTERFLY_TASKS } from './data.js';
 
-let svgSeq = 0;
-function nextId(prefix) {
-  svgSeq += 1;
-  return `${prefix}_${svgSeq}`;
-}
+const MOOD_TO_SPRITE = {
+  calm: 'calm',
+  listening: 'calm',
+  worried: 'worried',
+  happy: 'happy',
+  breathing: 'sleeping',
+  sleeping: 'sleeping',
+};
 
-export function renderKoshaSvg({ mood = 'calm', size = 168, label = 'Коша — бенгальская кошка Москва' } = {}) {
-  const id = nextId('kosha');
-  const eyes = renderEyes(mood);
-  const mouth = renderMouth(mood);
+export function renderKoshaSvg({
+  mood = 'calm',
+  size = 168,
+  style = 'pixar',
+  label = 'Коша — бенгальская кошка Москва',
+} = {}) {
+  const safeStyle = style === 'disney' ? 'disney' : 'pixar';
+  const spriteMood = MOOD_TO_SPRITE[mood] || 'calm';
+  const src = `./assets/kosha/${safeStyle}-${spriteMood}.webp`;
 
-  return `
-<svg class="kosha-svg kosha-mood-${mood}" viewBox="0 0 240 212" width="${size}" height="${Math.round(size * 0.883)}" role="img" aria-label="${label}">
-  <defs>
-    <radialGradient id="${id}_fur" cx="46%" cy="32%" r="66%">
-      <stop offset="0%" stop-color="#F7D598"/>
-      <stop offset="44%" stop-color="#E4A857"/>
-      <stop offset="80%" stop-color="#C78035"/>
-      <stop offset="100%" stop-color="#9C5D20"/>
-    </radialGradient>
-    <radialGradient id="${id}_bodyFur" cx="46%" cy="28%" r="72%">
-      <stop offset="0%" stop-color="#EFC37C"/>
-      <stop offset="56%" stop-color="#D28E42"/>
-      <stop offset="100%" stop-color="#A66424"/>
-    </radialGradient>
-    <radialGradient id="${id}_earOuter" cx="50%" cy="24%" r="74%">
-      <stop offset="0%" stop-color="#C9833A"/>
-      <stop offset="58%" stop-color="#7B4820"/>
-      <stop offset="100%" stop-color="#3E2312"/>
-    </radialGradient>
-    <radialGradient id="${id}_earInner" cx="50%" cy="62%" r="58%">
-      <stop offset="0%" stop-color="#F3D6BD"/>
-      <stop offset="100%" stop-color="#DBA88B"/>
-    </radialGradient>
-    <radialGradient id="${id}_muzzle" cx="50%" cy="44%" r="60%">
-      <stop offset="0%" stop-color="#FFF9EE"/>
-      <stop offset="72%" stop-color="#F6E5C9"/>
-      <stop offset="100%" stop-color="#E5C596" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="${id}_iris" cx="38%" cy="32%" r="66%">
-      <stop offset="0%" stop-color="#BFE684"/>
-      <stop offset="42%" stop-color="#6DA44D"/>
-      <stop offset="82%" stop-color="#3B682F"/>
-      <stop offset="100%" stop-color="#1E351A"/>
-    </radialGradient>
-    <radialGradient id="${id}_shadow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#5B3A1D" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#5B3A1D" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="${id}_cheek" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#DF7C68" stop-opacity="0.3"/>
-      <stop offset="100%" stop-color="#DF7C68" stop-opacity="0"/>
-    </radialGradient>
-    <clipPath id="${id}_headClip">
-      <path d="M120 44 C164 44, 192 74, 189 116 C186 150, 160 173, 120 173 C80 173, 54 150, 51 116 C48 74, 76 44, 120 44 Z"/>
-    </clipPath>
-  </defs>
-
-  <ellipse cx="120" cy="195" rx="66" ry="10.5" fill="url(#${id}_shadow)"/>
-
-  <g class="kosha-body">
-    <!-- Curled ringed Bengal tail with dark tip -->
-    <g class="kosha-tail">
-      <path d="M166 160 C195 166, 213 150, 208 130 C204 114, 190 114, 188 126" fill="none" stroke="#C77F35" stroke-width="14.5" stroke-linecap="round"/>
-      <path d="M187 159 Q192 152 197 156" fill="none" stroke="#3B2212" stroke-width="4.2" stroke-linecap="round"/>
-      <path d="M201 148 Q208 144 209 138" fill="none" stroke="#3B2212" stroke-width="4.2" stroke-linecap="round"/>
-      <path d="M206 126 C203 115, 192 115, 189 125" fill="none" stroke="#341E10" stroke-width="13" stroke-linecap="round"/>
-    </g>
-
-    <!-- Soft compact crouched body & cream chest ruff -->
-    <path d="M73 154 C71 178, 86 191, 120 191 C154 191, 169 178, 167 154 C153 163, 87 163, 73 154 Z" fill="url(#${id}_bodyFur)"/>
-    <ellipse cx="120" cy="176" rx="25" ry="13.5" fill="#FAF0DE" opacity="0.9"/>
-    <g opacity="0.88">
-      <path d="M81 168 A7.5 5.2 0 1 1 92 174" fill="#9E5522" stroke="#3C2313" stroke-width="2.2" stroke-linecap="round"/>
-      <path d="M159 168 A7.5 5.2 0 1 0 148 174" fill="#9E5522" stroke="#3C2313" stroke-width="2.2" stroke-linecap="round"/>
-    </g>
-
-    <!-- Rounded Bengal ears with pale ear ocelli -->
-    <g class="kosha-ear-left">
-      <path d="M62 94 C50 56, 55 24, 73 20 C89 16, 105 37, 113 56 Z" fill="url(#${id}_earOuter)"/>
-      <path d="M69 84 C61 57, 65 37, 75 34 C84 32, 95 45, 101 58 Z" fill="url(#${id}_earInner)"/>
-      <ellipse cx="64" cy="48" rx="4.2" ry="6.8" transform="rotate(-14 64 48)" fill="#F3D6A4" opacity="0.58"/>
-    </g>
-    <g class="kosha-ear-right">
-      <path d="M178 94 C190 56, 185 24, 167 20 C151 16, 135 37, 127 56 Z" fill="url(#${id}_earOuter)"/>
-      <path d="M171 84 C179 57, 175 37, 165 34 C156 32, 145 45, 139 58 Z" fill="url(#${id}_earInner)"/>
-      <ellipse cx="176" cy="48" rx="4.2" ry="6.8" transform="rotate(14 176 48)" fill="#F3D6A4" opacity="0.58"/>
-    </g>
-
-    <!-- Bengal head -->
-    <path d="M120 44 C164 44, 192 74, 189 116 C186 150, 160 173, 120 173 C80 173, 54 150, 51 116 C48 74, 76 44, 120 44 Z" fill="url(#${id}_fur)"/>
-
-    <!-- Clipped organic Bengal coat pattern -->
-    <g clip-path="url(#${id}_headClip)">
-      <!-- Cream eye rings & muzzle glow -->
-      <ellipse cx="96" cy="109" rx="19" ry="14" fill="#FFF8EC" opacity="0.65"/>
-      <ellipse cx="144" cy="109" rx="19" ry="14" fill="#FFF8EC" opacity="0.65"/>
-      <ellipse cx="120" cy="144" rx="34" ry="26" fill="url(#${id}_muzzle)"/>
-
-      <!-- Tapered organic Bengal forehead 'M' / scarab -->
-      <g fill="#452715" opacity="0.82">
-        <path d="M117.5 44 C118.5 58, 119 68, 120 79 C121 68, 121.5 58, 122.5 44 Z"/>
-        <path d="M107.5 47 C109 59, 110.5 70, 113 80 C112 69, 111.5 58, 111.5 47 Z"/>
-        <path d="M132.5 47 C131 59, 129.5 70, 127 80 C128 69, 128.5 58, 128.5 47 Z"/>
-        <!-- Graceful inner brow arcs -->
-        <path d="M94 56 C98 66, 102 76, 106 84 C100 84, 94 84, 90 82 C96 81, 100 79, 101 76 C99 69, 96 62, 94 56 Z"/>
-        <path d="M146 56 C142 66, 138 76, 134 84 C140 84, 146 84, 150 82 C144 81, 140 79, 139 76 C141 69, 144 62, 146 56 Z"/>
-      </g>
-
-      <!-- Two-tone Leopard Rosettes cleanly spaced from mascara lines -->
-      <g transform="translate(69 83) rotate(-22)">
-        <ellipse cx="0" cy="0" rx="10.5" ry="6.2" fill="#9E5623" opacity="0.9"/>
-        <path d="M-9.5 -1.5 A10.5 6.2 0 1 1 8 4.4" fill="none" stroke="#3D2312" stroke-width="2.7" stroke-linecap="round"/>
-      </g>
-      <g transform="translate(60 111) rotate(-6)">
-        <ellipse cx="0" cy="0" rx="8.2" ry="5" fill="#9E5623" opacity="0.88"/>
-        <path d="M-7.2 -1 A8.2 5 0 1 1 6.2 3.5" fill="none" stroke="#3D2312" stroke-width="2.4" stroke-linecap="round"/>
-      </g>
-      <g transform="translate(74 146) rotate(-14)">
-        <ellipse cx="0" cy="0" rx="7" ry="4.2" fill="#9E5623" opacity="0.86"/>
-        <path d="M-6 -1 A7 4.2 0 1 1 5.2 3" fill="none" stroke="#3D2312" stroke-width="2.2" stroke-linecap="round"/>
-      </g>
-
-      <g transform="translate(171 83) rotate(22)">
-        <ellipse cx="0" cy="0" rx="10.5" ry="6.2" fill="#9E5623" opacity="0.9"/>
-        <path d="M9.5 -1.5 A10.5 6.2 0 1 0 -8 4.4" fill="none" stroke="#3D2312" stroke-width="2.7" stroke-linecap="round"/>
-      </g>
-      <g transform="translate(180 111) rotate(6)">
-        <ellipse cx="0" cy="0" rx="8.2" ry="5" fill="#9E5623" opacity="0.88"/>
-        <path d="M7.2 -1 A8.2 5 0 1 0 -6.2 3.5" fill="none" stroke="#3D2312" stroke-width="2.4" stroke-linecap="round"/>
-      </g>
-      <g transform="translate(166 146) rotate(14)">
-        <ellipse cx="0" cy="0" rx="7" ry="4.2" fill="#9E5623" opacity="0.86"/>
-        <path d="M6 -1 A7 4.2 0 1 0 -5.2 3" fill="none" stroke="#3D2312" stroke-width="2.2" stroke-linecap="round"/>
-      </g>
-
-      <!-- Sleek Bengal mascara lines below eye outer corners -->
-      <g fill="none" stroke="#3D2312" stroke-linecap="round" opacity="0.78">
-        <path d="M84 119 Q75 123 65 123" stroke-width="2.3"/>
-        <path d="M87 125 Q79 130 70 132" stroke-width="1.9"/>
-        <path d="M156 119 Q165 123 175 123" stroke-width="2.3"/>
-        <path d="M153 125 Q161 130 170 132" stroke-width="1.9"/>
-      </g>
-    </g>
-
-    <!-- Soft warm cheek blush -->
-    <ellipse cx="86" cy="130" rx="12" ry="6.5" fill="url(#${id}_cheek)"/>
-    <ellipse cx="154" cy="130" rx="12" ry="6.5" fill="url(#${id}_cheek)"/>
-
-    <!-- Cream whisker pads -->
-    <ellipse cx="109" cy="140" rx="13.5" ry="10" fill="#FFF8EB" opacity="0.93"/>
-    <ellipse cx="131" cy="140" rx="13.5" ry="10" fill="#FFF8EB" opacity="0.93"/>
-    <ellipse cx="120" cy="149" rx="11" ry="6.8" fill="#FAF0DE" opacity="0.92"/>
-
-    <g fill="#7A5233" opacity="0.48">
-      <circle cx="102" cy="139" r="1.15"/>
-      <circle cx="106" cy="142" r="1.15"/>
-      <circle cx="101" cy="143" r="1.05"/>
-      <circle cx="138" cy="139" r="1.15"/>
-      <circle cx="134" cy="142" r="1.15"/>
-      <circle cx="139" cy="143" r="1.05"/>
-    </g>
-
-    <!-- Eyes -->
-    <g class="kosha-eyes">${eyes.replaceAll('IRIS_REF', `url(#${id}_iris)`)}</g>
-
-    <!-- Brick-red outlined Bengal nose -->
-    <path d="M113 127 C113 123.8, 127 123.8, 127 127 C127 131.1, 122.4 134.5, 120 134.5 C117.6 134.5, 113 131.1, 113 127 Z"
-          fill="#C2644F" stroke="#3D2312" stroke-width="1.6" stroke-linejoin="round"/>
-    <ellipse cx="118.2" cy="127.3" rx="2.4" ry="1.1" fill="#F2B8A8" opacity="0.65"/>
-
-    <!-- Mouth -->
-    ${mouth}
-
-    <!-- Crisp delicate whiskers -->
-    <g stroke="#5C412B" stroke-width="1.4" stroke-linecap="round" opacity="0.52">
-      <path d="M96 137 L52 130"/>
-      <path d="M95 142 L50 142"/>
-      <path d="M97 147 L56 153"/>
-      <path d="M144 137 L188 130"/>
-      <path d="M145 142 L190 142"/>
-      <path d="M143 147 L184 153"/>
-    </g>
-
-    <!-- Cute tucked front paws -->
-    <g>
-      <ellipse cx="97" cy="187" rx="13.5" ry="7.2" fill="#ECC386" stroke="#9B632D" stroke-width="1.1"/>
-      <path d="M93 187 L93 192 M99 187 L99 192" stroke="#6E4420" stroke-width="1.15" stroke-linecap="round" opacity="0.58"/>
-      <ellipse cx="143" cy="187" rx="13.5" ry="7.2" fill="#ECC386" stroke="#9B632D" stroke-width="1.1"/>
-      <path d="M141 187 L141 192 M147 187 L147 192" stroke="#6E4420" stroke-width="1.15" stroke-linecap="round" opacity="0.58"/>
-    </g>
-  </g>
-</svg>`.trim();
-}
-
-function renderEyes(mood) {
-  if (mood === 'sleeping') {
-    return `
-      <path d="M84 110 Q95 118 106 110" fill="none" stroke="#311D10" stroke-width="3.7" stroke-linecap="round"/>
-      <path d="M134 110 Q145 118 156 110" fill="none" stroke="#311D10" stroke-width="3.7" stroke-linecap="round"/>
-    `;
-  }
-  if (mood === 'happy') {
-    return `
-      <path d="M84 112 Q95 101 106 112" fill="none" stroke="#311D10" stroke-width="3.7" stroke-linecap="round"/>
-      <path d="M134 112 Q145 101 156 112" fill="none" stroke="#311D10" stroke-width="3.7" stroke-linecap="round"/>
-    `;
-  }
-  if (mood === 'breathing') {
-    return `
-      <path d="M85 110 Q95 115 105 110" fill="none" stroke="#311D10" stroke-width="3.3" stroke-linecap="round"/>
-      <path d="M135 110 Q145 115 155 110" fill="none" stroke="#311D10" stroke-width="3.3" stroke-linecap="round"/>
-    `;
-  }
-  if (mood === 'worried') {
-    return `
-      <path d="M82 109 C85 99, 103 99, 107 109 C104 119, 86 119, 82 109 Z" fill="IRIS_REF" stroke="#2D1B0F" stroke-width="2.4"/>
-      <ellipse cx="95" cy="109" rx="4.2" ry="6.2" fill="#1A1713"/>
-      <circle cx="92" cy="105.5" r="2.4" fill="#FFFFFF"/>
-      <circle cx="98" cy="112" r="1.1" fill="#FFFFFF" opacity="0.75"/>
-      <path d="M84 96 Q94 93 105 98" fill="none" stroke="#3D2312" stroke-width="2.1" stroke-linecap="round" opacity="0.7"/>
-
-      <path d="M158 109 C155 99, 137 99, 133 109 C136 119, 154 119, 158 109 Z" fill="IRIS_REF" stroke="#2D1B0F" stroke-width="2.4"/>
-      <ellipse cx="145" cy="109" rx="4.2" ry="6.2" fill="#1A1713"/>
-      <circle cx="142" cy="105.5" r="2.4" fill="#FFFFFF"/>
-      <circle cx="148" cy="112" r="1.1" fill="#FFFFFF" opacity="0.75"/>
-      <path d="M156 96 Q146 93 135 98" fill="none" stroke="#3D2312" stroke-width="2.1" stroke-linecap="round" opacity="0.7"/>
-    `;
-  }
-  if (mood === 'listening') {
-    return `
-      <path d="M81 108 C85 97, 104 97, 108 109 C104 120, 86 120, 81 108 Z" fill="IRIS_REF" stroke="#2D1B0F" stroke-width="2.4"/>
-      <ellipse cx="95" cy="109" rx="4.5" ry="6.7" fill="#1A1713"/>
-      <circle cx="91.8" cy="105" r="2.6" fill="#FFFFFF"/>
-      <circle cx="98.2" cy="112.5" r="1.15" fill="#FFFFFF" opacity="0.78"/>
-
-      <path d="M159 108 C155 97, 136 97, 132 109 C136 120, 154 120, 159 108 Z" fill="IRIS_REF" stroke="#2D1B0F" stroke-width="2.4"/>
-      <ellipse cx="145" cy="109" rx="4.5" ry="6.7" fill="#1A1713"/>
-      <circle cx="141.8" cy="105" r="2.6" fill="#FFFFFF"/>
-      <circle cx="148.2" cy="112.5" r="1.15" fill="#FFFFFF" opacity="0.78"/>
-    `;
-  }
-  return `
-    <path d="M81 108 C85 98, 103 98, 107 109 C103 119, 86 119, 81 108 Z" fill="IRIS_REF" stroke="#2D1B0F" stroke-width="2.4"/>
-    <ellipse cx="95" cy="109" rx="3.9" ry="6.3" fill="#1A1713"/>
-    <circle cx="92" cy="105.2" r="2.3" fill="#FFFFFF"/>
-    <circle cx="97.8" cy="112.2" r="1" fill="#FFFFFF" opacity="0.75"/>
-
-    <path d="M159 108 C155 98, 137 98, 133 109 C137 119, 154 119, 159 108 Z" fill="IRIS_REF" stroke="#2D1B0F" stroke-width="2.4"/>
-    <ellipse cx="145" cy="109" rx="3.9" ry="6.3" fill="#1A1713"/>
-    <circle cx="142" cy="105.2" r="2.3" fill="#FFFFFF"/>
-    <circle cx="147.8" cy="112.2" r="1" fill="#FFFFFF" opacity="0.75"/>
-  `;
-}
-
-function renderMouth(mood) {
-  if (mood === 'worried') {
-    return `<path d="M114 141 Q120 138 126 141" fill="none" stroke="#3D2312" stroke-width="2.2" stroke-linecap="round"/>`;
-  }
-  if (mood === 'happy') {
-    return `<path d="M120 134.5 L120 138.5 M110 139 Q115 146.5 120 138.5 Q125 146.5 130 139" fill="none" stroke="#3D2312" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
-  }
-  if (mood === 'listening') {
-    return `<path d="M120 134.5 L120 138.5 M113.5 139.5 Q117 143 120 139 Q123 143 126.5 139.5" fill="none" stroke="#3D2312" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
-  }
-  return `<path d="M120 134.5 L120 138.5 M111.5 139 Q115.8 144.5 120 138.5 Q124.2 144.5 128.5 139" fill="none" stroke="#3D2312" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return `<img class="kosha-img kosha-mood-${mood} kosha-style-${safeStyle}" src="${src}" width="${size}" height="${size}" alt="${label}" decoding="async" draggable="false">`;
 }
 
 export function renderButterflyIcon(color = '#A9C2A1', size = 24) {

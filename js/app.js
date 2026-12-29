@@ -391,6 +391,32 @@ function getLatestInsight() {
 
 /* ---------- Screens ---------- */
 
+function renderKosha(opts = {}) {
+  return renderKoshaSvg({ ...opts, style: state.data.profile.artStyle || 'pixar' });
+}
+
+function renderStylePicker(compact = false) {
+  const current = state.data.profile.artStyle === 'disney' ? 'disney' : 'pixar';
+  const items = [
+    { id: 'pixar', title: 'Pixar', sub: 'Объёмный 3D', img: './assets/kosha/pixar-calm.webp' },
+    { id: 'disney', title: 'Disney', sub: 'Тёплый 2D', img: './assets/kosha/disney-calm.webp' },
+  ];
+  return `
+<div class="style-picker${compact ? ' compact' : ''}" role="radiogroup" aria-label="Стиль Коши">
+  ${items
+    .map(
+      (it) => `
+    <button type="button" class="style-card${current === it.id ? ' selected' : ''}" role="radio" aria-checked="${current === it.id}" data-art-style="${it.id}">
+      <span class="style-check">${icon('check', 13)}</span>
+      <img class="style-preview" src="${it.img}" alt="Москва в стиле ${it.title}" decoding="async">
+      <span class="style-title">${it.title}</span>
+      <span class="style-sub">${it.sub}</span>
+    </button>`
+    )
+    .join('')}
+</div>`;
+}
+
 function renderOnboarding() {
   setTheme('home');
   const step = state.onboardingStep;
@@ -405,7 +431,7 @@ function renderOnboarding() {
         <div class="kosha-stage">
           <div class="kosha-ring r2"></div>
           <div class="kosha-ring r1"></div>
-          ${renderKoshaSvg({ mood: 'calm', size: 174 })}
+          ${renderKosha({ mood: 'calm', size: 196 })}
         </div>
         <h1 class="display-title">Привет, я <span class="accent">Коша</span>.</h1>
         <p class="subtitle">Я — твоя бенгальская кошка Москва. Когда станет тревожно, открой меня на минуту: не буду учить жить и говорить «всё будет хорошо», просто помогу выдохнуть и проверить страх фактами.</p>
@@ -438,13 +464,10 @@ function renderOnboarding() {
   } else {
     body = `
       <div class="onboarding-center" style="align-items:stretch;text-align:left;width:100%;">
-        <div class="kosha-stage compact">
-          <div class="kosha-ring r1"></div>
-          ${renderKoshaSvg({ mood: 'happy', size: 136 })}
-        </div>
         <h1 class="page-title center">Познакомимся?</h1>
-        <p class="subtitle center">Оба поля можно оставить как есть — всё меняется позже в настройках.</p>
-        <div class="card mt-16">
+        <p class="subtitle center">Выбери стиль Москвы — его всегда можно поменять в настройках.</p>
+        <div class="mt-12">${renderStylePicker(true)}</div>
+        <div class="card mt-12">
           <div class="field">
             <label for="onb-name">Как к тебе обращаться</label>
             <input id="onb-name" class="input" type="text" placeholder="Например, Аня" value="${esc(state.data.profile.userName)}" maxlength="40">
@@ -507,7 +530,7 @@ function renderHome() {
     <div class="kosha-ring r1"></div>
     ${renderButterfliesOrbit(bfDone, 108)}
     <button type="button" class="kosha-tap" data-pet-kosha aria-label="Погладить Кошу Москву">
-      ${renderKoshaSvg({ mood: koshaMood, size: 164 })}
+      ${renderKosha({ mood: koshaMood, size: 190 })}
     </button>
   </div>
 
@@ -588,7 +611,7 @@ function renderFearFlow() {
 
   <div class="kosha-stage compact">
     <div class="kosha-ring r1"></div>
-    ${renderKoshaSvg({ mood, size: 142 })}
+    ${renderKosha({ mood, size: 166 })}
   </div>
 
   <div class="stepper-row">
@@ -703,7 +726,7 @@ function renderFearFlow() {
   <div class="onboarding-center">
     <div class="kosha-stage compact">
       <div class="kosha-ring r1"></div>
-      ${renderKoshaSvg({ mood: 'calm', size: 150 })}
+      ${renderKosha({ mood: 'calm', size: 176 })}
     </div>
     <h1 class="page-title">Мысль записана.</h1>
     <p class="subtitle">Вернёмся к ней ${esc(horizonLabel)} и посмотрим на факты. Сейчас можно не носить её в голове.</p>
@@ -736,7 +759,7 @@ function renderWaveFlow() {
   <div class="kosha-stage compact">
     <div class="kosha-ring r2"></div>
     <div class="kosha-ring r1"></div>
-    ${renderKoshaSvg({ mood: 'breathing', size: 140 })}
+    ${renderKosha({ mood: 'breathing', size: 164 })}
   </div>
 
   <h1 class="page-title center">Где ты сейчас чувствуешь тревогу?</h1>
@@ -780,7 +803,7 @@ function renderWaveFlow() {
         <div class="kosha-stage" style="--breath-cycle:${cycleSec};">
           <div class="kosha-ring r2${w.breathActive ? ' breathing' : ''}"></div>
           <div class="kosha-ring r1${w.breathActive ? ' breathing' : ''}"></div>
-          ${renderKoshaSvg({ mood: w.breathActive ? 'breathing' : 'calm', size: 158 })}
+          ${renderKosha({ mood: w.breathActive ? 'breathing' : 'calm', size: 186 })}
         </div>
 
         <div class="breath-phase-label" id="breath-phase">${esc(w.phaseLabel)}</div>
@@ -876,7 +899,7 @@ function renderWaveFlow() {
   </div>
   <div class="kosha-stage compact">
     <div class="kosha-ring r1"></div>
-    ${renderKoshaSvg({ mood: 'calm', size: 142 })}
+    ${renderKosha({ mood: 'calm', size: 168 })}
   </div>
   <h1 class="page-title center">Насколько волна ощущается сейчас?</h1>
   <div class="stepper-row">
@@ -908,7 +931,7 @@ function renderWaveFlow() {
   <div class="kosha-stage">
     <div class="kosha-ring r2"></div>
     <div class="kosha-ring r1"></div>
-    ${renderKoshaSvg({ mood: diff > 0 ? 'happy' : 'calm', size: 158 })}
+    ${renderKosha({ mood: diff > 0 ? 'happy' : 'calm', size: 184 })}
   </div>
   <div class="center">
     <h1 class="display-title tabular">Было ${w.beforeScore}.<br>Стало ${w.afterScore}.</h1>
@@ -945,7 +968,7 @@ function renderButterflies() {
     <div class="kosha-ring r2"></div>
     <div class="kosha-ring r1"></div>
     ${renderButterfliesOrbit(bfDone, 96)}
-    ${renderKoshaSvg({ mood: celebrating ? 'happy' : 'calm', size: 128 })}
+    ${renderKosha({ mood: celebrating ? 'happy' : 'calm', size: 152 })}
   </div>
 
   <div class="card">
@@ -1045,7 +1068,7 @@ function renderEvening() {
           <div class="kosha-stage compact" style="margin-top:0;">
             <div class="kosha-ring r1"></div>
             ${renderButterfliesOrbit(bfDone, 84)}
-            ${renderKoshaSvg({ mood: 'sleeping', size: 138 })}
+            ${renderKosha({ mood: 'sleeping', size: 162 })}
           </div>
           <h2 class="section-title">Всё разобрано</h2>
           <p class="subtitle">На сегодня всё. Можно отдыхать — Коша посторожит.</p>
@@ -1187,7 +1210,7 @@ function renderPath() {
   <div class="card mt-16">
     <div class="row-between">
       <div class="big-stat tabular">${stats.notHappenedPct}%</div>
-      ${renderKoshaSvg({ mood: 'calm', size: 78 })}
+      ${renderKosha({ mood: 'calm', size: 96 })}
     </div>
     <p class="subtitle">${
       usePersonal
@@ -1358,6 +1381,12 @@ function renderSettings() {
   <p class="subtitle">Данные синхронизируются напрямую через ваш приватный репозиторий GitHub — без сторонних серверов.</p>
 
   <div class="card mt-16">
+    <h2 class="section-title">Стиль Коши</h2>
+    <p class="small muted" style="margin:4px 0 12px;">Переключает облик Москвы на всех экранах и синхронизируется между устройствами.</p>
+    ${renderStylePicker(false)}
+  </div>
+
+  <div class="card">
     <h2 class="section-title">Синхронизация GitHub</h2>
     <div class="${statusClass} mt-12">${esc(statusText)}</div>
 
@@ -2021,6 +2050,20 @@ function bindDynamicHandlers() {
       state.data.deletedIds.unshift({ id, deletedAt: Date.now() });
       persistLocal();
       showToast('Запись удалена');
+      render();
+    });
+  });
+
+  // Art style switcher (Pixar 3D / Disney 2D)
+  appEl.querySelectorAll('[data-art-style]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const style = btn.dataset.artStyle === 'disney' ? 'disney' : 'pixar';
+      if (state.data.profile.artStyle === style) return;
+      state.data.profile.artStyle = style;
+      state.data.profile.updatedAt = Date.now();
+      persistLocal();
+      triggerHaptic(12, state.data.profile.hapticEnabled);
+      showToast(style === 'disney' ? 'Включили стиль Disney (2D)' : 'Включили стиль Pixar (3D)');
       render();
     });
   });
