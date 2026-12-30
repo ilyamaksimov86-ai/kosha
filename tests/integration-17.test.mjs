@@ -6,7 +6,7 @@ const read = async (path) => readFile(new URL('../' + path, import.meta.url),'ut
 
 test('the 1.7 local feature modules are available inside the same offline shell', async () => {
   const sw = await read('sw.js');
-  assert.match(sw, /kosha-shell-v9/);
+  assert.match(sw, /kosha-shell-v10/);
   for (const name of ['quiet','practices','privacy','privacy-ui']) {
     assert.ok(sw.includes(`'./js/${name}.js'`), 'offline shell: ' + name);
     await read('js/' + name + '.js');

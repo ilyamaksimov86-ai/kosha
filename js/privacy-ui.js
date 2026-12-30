@@ -75,7 +75,7 @@ export function privacySettings(open){
  'Сейчас дневник не зашифрован. Можно защитить его паролем на этом устройстве. После этого черновик мысли тоже будет сохраняться зашифрованным, без отправки в GitHub.')+
  '</p><button type="button" class="btn btn-secondary btn-full" data-privacy>'+ (open?'Закрыть дневник':'Включить защиту')+'</button></section>';
 }
-export function configurePrivacy(root,{data,blocked,toast,onLock}){
+export function configurePrivacy(root,{data,draft,blocked,toast,onLock}){
  const button=root.querySelector('[data-privacy]');if(!button)return;
  button.onclick=async()=>{
    if(privacy.open)return onLock();
@@ -87,7 +87,7 @@ export function configurePrivacy(root,{data,blocked,toast,onLock}){
    prompt(modal,markup('Закрой остальные вкладки Коши. Придумай пароль от 12 символов: сброса нет. Защита действует только здесь. Прежние экспорты, копии в GitHub, его история и другие устройства не изменятся.',true),async pass=>{
      try{
        if(blocked())throw Error('Сначала отключи GitHub и сохрани изменения.');
-       await holdWriter();await store().enable(pass,data,raw);
+       await holdWriter();await store().enable(pass,data,raw,draft);
      } catch(err){release?.();throw err;}
      location.reload();
    },close);

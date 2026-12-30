@@ -72,7 +72,8 @@ export function createPracticePlayer(env = defaultAudio, notify = () => {}) {
       track.onplaying = () => { if (phase === 'starting' || phase === 'buffering') { phase = 'playing'; applyRain(); notify(); } };
       track.onwaiting = () => { if (phase === 'playing') { stopRain(); phase = 'buffering'; notify(); } };
       track.onpause = () => {
-        if (!track.ended && ['starting','playing','buffering'].includes(phase)) { stopRain(); phase = 'paused'; notify(); }
+        // Native pause events are queued. Ignore one delivered after a new Play.
+        if (track.paused !== false && !track.ended && ['starting','playing','buffering'].includes(phase)) { stopRain(); phase = 'paused'; notify(); }
       };
       track.onerror = () => { stopRain(); phase = 'error'; message = 'Запись недоступна. Полный текст можно прочитать ниже.'; notify(); };
       track.ontimeupdate = () => notify();
@@ -84,7 +85,8 @@ export function createPracticePlayer(env = defaultAudio, notify = () => {}) {
   }
   async function play() {
     if (!audio || !['ready', 'paused', 'ended'].includes(phase)) return;
-    const turn = generation;
+    // A previously interrupted play() may reject after this new attempt starts.
+    const turn = ++generation;
     if (phase === 'ended') audio.track.currentTime = 0;
     phase = 'starting'; message = ''; notify();
     try { await audio.track.play(); }

@@ -42,14 +42,15 @@ export function createVault(storage) {
  }
  return {
    get open(){return !!key;},
-   async enable(pass,data,expectedLegacy) {
+   async enable(pass,data,expectedLegacy,draft=null) {
      if(pass.length<12) throw Error('Нужно не менее 12 символов.');
      if(expectedLegacy!==null) readDataset(JSON.parse(expectedLegacy)); // Never migrate malformed source.
      readDataset(data);
      const raw=JSON.stringify(expectedLegacy === null ? data : JSON.parse(expectedLegacy)), salt=random(16), k=await derive(pass,salt);
-     const next=JSON.stringify({v:1,salt:b64(salt),diary:await seal(k,'diary',raw),draft:await seal(k,'draft','null')});
+     const draftJson=JSON.stringify(draft);
+     const next=JSON.stringify({v:1,salt:b64(salt),diary:await seal(k,'diary',raw),draft:await seal(k,'draft',draftJson)});
      const check=JSON.parse(next);
-     if(JSON.stringify(await read(k,'diary',check.diary))!==raw || await read(k,'draft',check.draft)!==null) throw Error('Не удалось проверить копию.');
+     if(JSON.stringify(await read(k,'diary',check.diary))!==raw || JSON.stringify(await read(k,'draft',check.draft))!==draftJson) throw Error('Не удалось проверить копию.');
      if(storage.getItem(VAULT_KEY)!==null || storage.getItem(DATA_STORAGE_KEY)!==expectedLegacy) conflict();
      storage.setItem(VAULT_KEY,next);
      if(storage.getItem(VAULT_KEY)!==next) throw Error('Не удалось записать защищённую копию.');

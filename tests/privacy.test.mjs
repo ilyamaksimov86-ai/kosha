@@ -34,3 +34,32 @@ test('unprotected save refuses plaintext once this device has a vault', async ()
  try{assert.equal(saveLocalData(createInitialData()),false);assert.equal(s.getItem(DATA_STORAGE_KEY),null);}
  finally{delete globalThis.localStorage;}
 });
+
+test('enabling protection preserves the current tab-only draft across the first reload', async () => {
+ const {createVault} = await getModule(), s=memory(), data=createInitialData();
+ const draft={id:'fear_test', step:1, text:'TEST_UNFINISHED', planIfWorst:'TEST_PLAN'};
+ const raw=JSON.stringify(data);s.setItem(DATA_STORAGE_KEY,raw);
+ await createVault(s).enable(pass,data,raw,draft);
+ assert.doesNotMatch(s.values().join(''), /TEST_UNFINISHED|TEST_PLAN/);
+ assert.deepEqual((await createVault(s).unlock(pass)).draft,draft);
+});
+
+test('a concurrent legacy edit is retained; cleanup interruption also retains a verified copy', async () => {
+ const {createVault,VAULT_KEY}=await getModule();
+ const s=memory(), data=createInitialData(), raw=JSON.stringify(data);
+ const newer=JSON.stringify({...data,profile:{...data.profile,userName:'UPDATED_TEST'}});
+ s.setItem(DATA_STORAGE_KEY,newer);
+ await assert.rejects(createVault(s).enable(pass,data,raw),/другой вкладке/);
+ assert.equal(s.getItem(DATA_STORAGE_KEY),newer);assert.equal(s.getItem(VAULT_KEY),null);
+ let protectedCopy;
+ const interrupted={...s,removeItem:k=>{
+   assert.equal(k,DATA_STORAGE_KEY);
+   protectedCopy=s.getItem(VAULT_KEY);
+   throw Error('interrupted');
+ }};
+ await assert.rejects(createVault(interrupted).enable(pass,data,newer,{text:'test draft'}),/interrupted/);
+ assert.ok(protectedCopy); assert.equal(s.getItem(DATA_STORAGE_KEY),newer);
+ const recovered=await createVault(s).unlock(pass);
+ assert.equal(recovered.diary.profile.userName,'UPDATED_TEST');
+ assert.equal(recovered.draft.text,'test draft');
+});

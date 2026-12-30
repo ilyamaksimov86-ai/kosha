@@ -1830,7 +1830,7 @@ html { scroll-padding-block: 16px; }
 }
 
 /* Touch controls stay tappable and scrollable. Editing keeps native selection. */
-html,body,.app-shell,.screen,button,summary { touch-action: pan-x pan-y; }
+html,body,.app-shell,.screen,button,summary { touch-action: pan-x pan-y pinch-zoom; }
 body, .app-shell *, .toast-root {
   -webkit-user-select:none;
   user-select:none;
@@ -1988,7 +1988,7 @@ html.night-sky, .night-sky body { background:#111522; }
 .today .topbar-actions { gap:9px; }
 .today .icon-btn { background:#fffaf385; border-color:#e6dccd; }
 .home-butterflies { display:flex; align-items:center; gap:4px; font-size:13px; min-height:44px; color:#605648; }
-.today .display-title { font:500 36px/1.16 var(--font-serif); letter-spacing:-.8px; text-align:center; margin:18px 0 4px; }
+.today .display-title { font:500 36px/1.16 var(--font-serif); letter-spacing:-.8px; text-align:center; margin:18px 0 4px; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .today .subtitle { margin:0; font-size:15px; text-align:center; color:#676052; text-wrap:balance; }
 .today.period-night :is(.topbar-meta,.subtitle,.home-butterflies,.home-tools button) { color:#f3ecdf; }
 .today.period-night .insight-card,.today.period-night .morning-list { color:var(--ink); }

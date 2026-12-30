@@ -201,6 +201,8 @@ let draftVersion = 0, draftLabel = '';
 function rememberDraft() {
   if(state.fearDraft.savedId) return;
   draft = structuredClone(state.fearDraft);
+  const forget=appEl.querySelector('[data-forget-draft]');
+  if(forget)forget.hidden=!draft.text;
   if(!privacy.open) return; // No plaintext autosave, even on storage or encryption errors.
   const version=++draftVersion;
   const label=msg=>{draftLabel=msg;const el=document.getElementById('draft-status');if(el)el.textContent=msg;};
@@ -428,16 +430,16 @@ function resumePractice(id) {
     if (w.practice === 'breath') w.breathMode = id;
   }
   w.breathActive = Boolean(id && w.practice === 'breath');
-  toastRoot.replaceChildren();
-  state.route = 'wave';
+  if (w.breathActive) trackExercise(id);
+  // The quick shortcut can leave a playing voice practice. Use the same
+  // route cleanup as Back/Home before starting any new sound.
+  navigate('wave');
   if (w.breathActive) {
-    trackExercise(id);
     runBreathCycle();
   } else if (id === 'stone' && guideEnabled()) {
     speakGuide('stone',guideUnavailable);
   }
   startWaveTimer();
-  render();
 }
 
 function pausePractice() {
@@ -642,7 +644,7 @@ function renderOnboarding() {
 <main class="screen no-nav">
   <div class="topbar">
     <div class="step-dots" role="img" aria-label="Шаг ${state.route === 'onboarding' ? state.onboardingStep + 1 : state.fearDraft.step} из 3">${dots}</div>
-    <span class="topbar-meta">Москва рядом</span>
+    ${step > 0 ? `<button type="button" class="chip kit-link" data-quick="${favorites(state.data.kit)[0]?.exercise || 'sigh'}">Меня накрывает</button>` : '<span class="topbar-meta">Москва рядом</span>'}
   </div>
   <div class="onboarding-card">${body}</div>
 </main>`;
@@ -751,7 +753,7 @@ function renderFearFlow() {
   <h1 class="page-title">Чего ты боишься? Одной строкой.</h1>
   <p class="subtitle">Напиши своими словами или выбери пример.</p>
   <p class="small muted" id="draft-status">${privacy.open ? (draftLabel || 'Черновик сохраняется только на этом устройстве') : 'Черновик останется в этой вкладке до её закрытия. Для автосохранения включи защиту в настройках.'}</p>
-  ${d.text ? '<button type="button" class="link-inline" data-forget-draft>Удалить черновик</button>' : ''}
+  <button type="button" class="link-inline" data-forget-draft ${d.text ? '' : 'hidden'}>Удалить черновик</button>
 
   <div id="tangle-container">${renderTangledThreadSvg(progress)}</div>
 
@@ -977,7 +979,7 @@ function renderWaveFlow() {
           </button>
           <p class="small muted center mt-12" style="max-width:260px;">Удерживай пальцем или пробелом. <span class="tabular" id="wave-elapsed">${mins}:${secs}</span></p>
         </div>
-        <div class="ground-list">
+        <div class="ground-list" role="group" aria-label="Заземление 5–4–3–2–1">
           ${groundItems.map((txt, idx) => `
             <button type="button" class="ground-item${w.groundChecks[idx] ? ' checked' : ''}" data-ground-check="${idx}">
               <span class="check-box">${icon('check', 13)}</span>
@@ -1000,7 +1002,7 @@ function renderWaveFlow() {
   <div class="segmented three" style="margin-top:4px;">
     <button type="button" class="seg-btn${w.practice === 'breath' ? ' active' : ''}" data-wave-practice="breath">Дыхание</button>
     <button type="button" class="seg-btn${w.practice === 'grid' ? ' active' : ''}" data-wave-practice="grid">Сетка 4×4</button>
-    <button type="button" class="seg-btn${w.practice === 'stone' ? ' active' : ''}" data-wave-practice="stone">Камень</button>
+    <button type="button" class="seg-btn${w.practice === 'stone' ? ' active' : ''}" data-wave-practice="stone" aria-label="Камень и заземление 5–4–3–2–1">Заземление</button>
   </div>
 
   ${practiceBody}
@@ -1042,6 +1044,7 @@ function renderWaveFlow() {
   </div>` : ''}
   <div class="flow-footer">
     <button type="button" class="btn btn-primary btn-full" data-wave-finish ${w.afterScore == null ? 'disabled' : ''}>Посмотреть итог</button>
+    <button type="button" class="btn btn-ghost btn-full" data-wave-exit-unrated>Закончить без записи</button>
   </div>
 </main>`;
   }
@@ -1801,7 +1804,7 @@ function render() {
 }
 
 function bindDynamicHandlers() {
-  configurePrivacy(appEl,{data:state.data,blocked:()=>syncRunning || state.storageError || isGitHubConfigured(loadSyncSettings()),toast:showToast,
+  configurePrivacy(appEl,{data:state.data,draft,blocked:()=>syncRunning || state.storageError || isGitHubConfigured(loadSyncSettings()),toast:showToast,
     onLock:async()=>{await privacy.wait(); if(failures.size) return showToast('Не все изменения сохранены. Сначала экспортируй копию.',{isError:true});location.reload();}
   });
   appEl.querySelector('[data-forget-draft]')?.addEventListener('click',async()=>{
@@ -2254,6 +2257,7 @@ function bindDynamicHandlers() {
       render();
     });
   });
+  appEl.querySelector('[data-wave-exit-unrated]')?.addEventListener('click', () => navigate('home'));
   appEl.querySelector('[data-wave-finish]')?.addEventListener('click', () => {
     cleanupWaveTimers();
     const now = Date.now();
@@ -2765,17 +2769,7 @@ window.addEventListener('beforeunload', e=>{
 });
 void boot();
 
-// Some touch browsers ignore viewport zoom limits. Preserve single-finger
-// scrolling, native form editing, and the browser's accessibility shortcuts.
-for (const type of ['gesturestart','gesturechange']) {
-  document.addEventListener(type, event => event.preventDefault(), { passive:false });
-}
-document.addEventListener('touchmove', event => {
-  if (event.touches.length > 1 && event.cancelable) event.preventDefault();
-}, { passive:false });
-appEl.addEventListener('wheel', event => {
-  if (event.ctrlKey && event.cancelable) event.preventDefault();
-}, { passive:false });
+// Keep native accessibility zoom and allow text selection in editable fields.
 appEl.addEventListener('selectstart', event => {
   if (!event.target.closest?.('input,textarea,[contenteditable="true"]')) event.preventDefault();
 });
