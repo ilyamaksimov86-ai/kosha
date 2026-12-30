@@ -2128,3 +2128,30 @@ html.night-sky, .night-sky body { background:#111522; }
   .large-text .nav-item { flex-direction:column; }
   .large-text .home-butterflies svg { display:none; }
 }
+
+/* A quiet alternative to the animated meadow. Remain scrollable on short
+   devices and at large text sizes; the exits stay at the top, not on a timer. */
+body:has(.quiet-room) { padding:0; }
+.app-shell[data-route="quiet"] {
+  width:100%; max-width:none; min-height:100dvh; border:0; border-radius:0;
+  box-shadow:none; background:#f5f1e8; overflow:visible;
+}
+.quiet-room,.quiet-ritual { color:#343a32; }
+.new-screen :is(.quiet-room,.quiet-ritual) { animation:none; }
+.quiet-room { align-items:center; gap:6px; }
+.quiet-topbar { width:100%; max-width:660px; display:flex; justify-content:space-between; align-self:center; gap:8px; }
+.quiet-topbar button,.quiet-sound { display:inline-flex; align-items:center; justify-content:center; gap:7px; font-size:15px; min-height:44px; padding:6px 10px; border-radius:16px; color:#465646; }
+.quiet-topbar button:last-child { background:#e4e9dc; }
+.quiet-topbar svg { flex:none; }
+.quiet-center { display:grid; align-content:center; justify-items:center; text-align:center; flex:1; width:100%; gap:8px; }
+.quiet-heading h1 { font:500 clamp(26px,5vw,38px)/1.2 var(--font-serif); margin:12px 0 7px; }
+.quiet-heading p,.quiet-whisper,.quiet-audio-note { margin:0; color:#555e51; }
+.quiet-cat { width:min(92%,clamp(170px,54dvh,540px)); aspect-ratio:1; padding:0; touch-action:pan-y; }
+.quiet-cat .kosha-img { width:100%; height:100%; max-width:none; object-fit:contain; animation:none; filter:none; }
+.quiet-sound { background:#e7e5d9; margin-top:12px; }
+.quiet-room .quiet-audio-note { margin:2px 0 4px; }
+.quiet-choices .details-box { color:var(--ink); background:#fffcf5; }
+.ritual-links { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.ritual-content { display:grid; gap:16px; margin:auto 0; padding:28px 0; }
+.ritual-content :is(.page-title,.subtitle,.field) { margin:0; }
+.ritual-content .field { gap:8px; }

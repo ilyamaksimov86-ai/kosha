@@ -181,7 +181,7 @@ export function bindNight(root, { state, render, toast, persist }) {
   };
   const field = root.querySelector('#night-note');
   field.oninput = () => { state.nightDraft = field.value; };
-  root.querySelector('#night-form').onsubmit = event => {
+  root.querySelector('#night-form').onsubmit = async event => {
     event.preventDefault();
     const text = field.value.trim();
     if (!text) return toast('Напиши несколько слов.');
@@ -189,7 +189,7 @@ export function bindNight(root, { state, render, toast, persist }) {
     state.data.morningNotes.unshift({ id:uid('morning'), text, createdAt:now, updatedAt:now, dueAt:nextMorning(now), done:false });
     state.nightDraft = '';
     field.closest('details').open = false;
-    persist();
+    await persist();
     render();
     if (!state.storageError) toast('Записка сохранена до утра.');
   };

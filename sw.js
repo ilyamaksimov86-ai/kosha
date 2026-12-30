@@ -1,9 +1,20 @@
-const CACHE_NAME = 'kosha-shell-v8';
+const CACHE_NAME = 'kosha-shell-v9';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './styles.css',
   './manifest.json',
+  './assets/fonts/local-fonts.css',
+  './assets/fonts/onest-normal-400-600-cyrillic.woff2',
+  './assets/fonts/onest-normal-400-600-latin.woff2',
+  './assets/fonts/spectral-italic-400-cyrillic.woff2',
+  './assets/fonts/spectral-italic-400-latin.woff2',
+  './assets/fonts/spectral-normal-400-cyrillic.woff2',
+  './assets/fonts/spectral-normal-400-latin.woff2',
+  './assets/fonts/spectral-normal-500-cyrillic.woff2',
+  './assets/fonts/spectral-normal-500-latin.woff2',
+  './assets/fonts/spectral-normal-600-cyrillic.woff2',
+  './assets/fonts/spectral-normal-600-latin.woff2',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -30,6 +41,17 @@ const SHELL_ASSETS = [
   './js/audio.js',
   './js/data.js',
   './js/sync.js',
+  './js/quiet.js',
+  './js/practices.js',
+  './js/practice-scripts.js',
+  './assets/voice/practices/fear.mp3',
+  './assets/voice/practices/thoughts.mp3',
+  './assets/voice/practices/close-ones.mp3',
+  './assets/voice/practices/lonely.mp3',
+  './assets/voice/practices/sleep.mp3',
+  './assets/voice/practices/morning.mp3',
+  './js/privacy.js',
+  './js/privacy-ui.js',
 ];
 
 self.addEventListener('install', (event) => {

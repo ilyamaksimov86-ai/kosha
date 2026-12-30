@@ -1,7 +1,10 @@
+import { configurePrivacy, installScreenCurtain, privacy, privacyGate, privacySettings } from './privacy-ui.js';
 import { giveGift, greeting, preference, setPreference, shiftDay, weekStart } from './moments.js';
 import { journalScreen, bindJournal } from './calendar.js';
-import { nightScreen, morningCard, bindNight, stopNight } from './night.js';
+import { nightScreen, bindNight, stopNight } from './night.js';
+import { quietScreen, quietChoices, ritualStart, ritualScreen, advanceRitual, bindQuiet } from './quiet.js';
 import { homeActions, homeScene } from './home.js';
+import { practiceScreen, bindPractices, closePractices } from './practices.js';
 import { giftsScreen, reward, bindGifts } from './companion.js';
 import { bindReminders, checkReminder, reminderSettings } from './reminders.js';
 import { speakGuide, stopGuide } from './audio.js';
@@ -21,6 +24,7 @@ import {
   countCompletedButterflies,
   dateKey,
   formatRelativeDays,
+  createInitialSyncSettings,
   loadLocalData,
   mergeDatasets,
   readDataset,
@@ -53,11 +57,13 @@ const appEl = document.getElementById('app');
 const toastRoot = document.getElementById('toast-root');
 const metaTheme = document.getElementById('meta-theme-color');
 
+const restored = await privacyGate(appEl);
 const state = {
-  data: loadLocalData(),
-  sync: loadSyncSettings(),
+  data: restored ? readDataset(restored.diary) : loadLocalData(),
+  sync: restored ? createInitialSyncSettings() : loadSyncSettings(),
   syncStatus: 'idle', // idle | syncing | synced | error
   route: 'home',
+  ritual: null,
   nightFrom: 'home',
   nightDraft: '',
   journalFrom: 'path',
@@ -165,24 +171,59 @@ function setTheme(theme) {
   if (metaTheme) metaTheme.setAttribute('content', color);
 }
 
+let draft = restored?.draft && !state.data.fears.some(f=>f.id===restored.draft.id) ? restored.draft : null;
+let clearDraftOnCommit = false;
+let pending = 0;
+const failures = new Set();
+async function trackWrite(type, promise) {
+  pending++;
+  try { await promise; failures.delete(type); return true; }
+  catch { failures.add(type); return false; }
+  finally {
+    pending--;
+    state.storageError = failures.size > 0;
+    document.getElementById('storage-warning').hidden = !state.storageError;
+  }
+}
 function saveDiary() {
+  if (privacy.open) {
+    const clear = clearDraftOnCommit;
+    return trackWrite('diary', privacy.saveDiary(state.data,clear)).then(ok=>{
+      if(ok && clear){clearDraftOnCommit=false;failures.delete('draft');}
+      return ok;
+    });
+  }
   state.storageError = !saveLocalData(state.data);
   document.getElementById('storage-warning').hidden = !state.storageError;
   return !state.storageError;
 }
-
+let draftVersion = 0, draftLabel = '';
+function rememberDraft() {
+  if(state.fearDraft.savedId) return;
+  draft = structuredClone(state.fearDraft);
+  if(!privacy.open) return; // No plaintext autosave, even on storage or encryption errors.
+  const version=++draftVersion;
+  const label=msg=>{draftLabel=msg;const el=document.getElementById('draft-status');if(el)el.textContent=msg;};
+  label('Сохраняю черновик…');
+  void trackWrite('draft',privacy.saveDraft(draft)).then(ok=>{
+    if(version===draftVersion)label(ok?'Черновик сохранён на устройстве':'Не удалось сохранить черновик');
+  });
+}
 function persistLocal() {
-  saveDiary();
+  const saved=saveDiary();
+  if(privacy.installed) return saved;
   if (isGitHubConfigured(state.sync)) {
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => void performPullAndMerge(), 1500);
   }
+  return saved;
 }
 
 let syncRunning = false;
 let syncRequested = false;
 
 async function performPullAndMerge({ silent = true, candidate = null } = {}) {
+  if(privacy.installed) return;
   const settings = candidate || state.sync;
   if (!isGitHubConfigured(settings)) return;
   if (syncRunning) {
@@ -287,6 +328,8 @@ function cleanupSpeech() {
 
 function navigate(route) {
   toastRoot.replaceChildren();
+  if (state.route === 'practices' && route !== 'practices') closePractices();
+  if (route === 'practices') stopGuide();
   if (state.route === 'night' && route !== 'night') stopNight();
   if (route === 'night') state.nightFrom = state.route;
   if (['letters','calendar'].includes(route) && !['letters','calendar'].includes(state.route)) {
@@ -296,6 +339,7 @@ function navigate(route) {
   }
   if (state.route === 'wave' && route !== 'wave' && route !== 'kit') cleanupWaveTimers();
   if (state.route === 'fear' && route !== 'fear') cleanupSpeech();
+  if (route !== 'ritual') state.ritual = null;
   if (route === 'settings') state.settingsFrom = state.route;
   if (state.route === 'settings' && route !== 'settings') state.syncDraft = null;
   if (route === 'capsule' || route === 'evening') {
@@ -316,7 +360,8 @@ function navigate(route) {
 }
 
 function startFearFlow() {
-  state.fearDraft = {
+  state.fearDraft = draft ? {...draft} : {
+    id: uid('fear'),
     step: 1,
     anxietyBefore: 6,
     text: '',
@@ -498,12 +543,6 @@ function getUpcomingFears() {
     .sort((a, b) => Number(a.checkAt || 0) - Number(b.checkAt || 0));
 }
 
-function getLatestInsight() {
-  const dismissed = state.data.profile.dismissedInsightId;
-  const latest = state.data.fears.filter(f => f.status === 'no').sort((a,b) => b.checkedAt - a.checkedAt)[0];
-  return latest && latest.id !== dismissed ? latest : null;
-}
-
 /* ---------- Screens ---------- */
 
 function renderKosha(opts = {}) {
@@ -615,7 +654,6 @@ function renderHome() {
   const first = favorites(state.data.kit)[0]?.exercise || 'sigh';
   const dueCount = getDueFears().length;
   const todayCapsule = latestCapsule();
-  const insight = getLatestInsight();
   const name = (state.data.profile.userName || '').trim();
   const hello = greeting(state.data);
   const tint = {morning:'#f8eedf',day:'#e6f2ee',evening:'#f7dcd2',night:'#262e49'};
@@ -640,20 +678,13 @@ function renderHome() {
   <p class="subtitle" role="status">${esc(subtitle)}</p>
   ${homeScene(state.data,hello,Boolean(state.koshaMoodTemp))}
   ${homeActions(first,Boolean(todayCapsule))}
-  ${morningCard(state.data,esc)}
+  <button type="button" class="btn btn-secondary btn-full kosha-practice-entry" data-nav="practices">
+    ${icon('wave', 18)} Голосовые практики
+  </button>
+  ${quietChoices(state.data.waves)}
+  ${state.data.morningNotes.some(n=>!n.done && n.dueAt<=Date.now()) ? '<button type="button" class="btn btn-secondary btn-full mt-12" data-nav="night">Открыть ночную записку</button>' : ''}
   ${dueCount ? `<button type="button" class="btn btn-secondary btn-full mt-12" data-nav="evening">Вечер · к проверке ${dueCount}</button>` : ''}
 
-  ${insight ? `
-  <div class="insight-card">
-    <span class="insight-badge">${icon('check', 15)}</span>
-    <div class="insight-body">
-      <div class="insight-meta">${esc(formatRelativeDays(insight.createdAt))} · Не сбылось</div>
-      <div>Ты боялась: «${esc(insight.text)}»</div>
-    </div>
-    <button type="button" class="insight-close" data-dismiss-insight="${esc(insight.id)}" aria-label="Скрыть напоминание">
-      ${icon('close', 16)}
-    </button>
-  </div>` : ''}
 </main>
 ${renderBottomNav('home')}`;
 }
@@ -709,7 +740,7 @@ function renderFearFlow() {
 
   if (d.step === 2) {
     const progress = Math.min(1, (d.text || '').trim().length / 36);
-    const hasSpeech = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
+    const hasSpeech = !privacy.open && typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
     return `
 <main class="screen no-nav">
   <div class="topbar">
@@ -719,6 +750,8 @@ function renderFearFlow() {
   </div>
   <h1 class="page-title">Чего ты боишься? Одной строкой.</h1>
   <p class="subtitle">Напиши своими словами или выбери пример.</p>
+  <p class="small muted" id="draft-status">${privacy.open ? (draftLabel || 'Черновик сохраняется только на этом устройстве') : 'Черновик останется в этой вкладке до её закрытия. Для автосохранения включи защиту в настройках.'}</p>
+  ${d.text ? '<button type="button" class="link-inline" data-forget-draft>Удалить черновик</button>' : ''}
 
   <div id="tangle-container">${renderTangledThreadSvg(progress)}</div>
 
@@ -1553,7 +1586,8 @@ function renderSettings() {
   </header>
 
   <h1 class="page-title">Коша и синхронизация</h1>
-  <p class="subtitle">Дневник работает и без подключения к GitHub. Синхронизацию можно настроить ниже.</p>
+  <p class="subtitle">Дневник работает и без подключения к GitHub.</p>
+  ${privacySettings(privacy.open)}
 
   <div class="card mt-16">
     <h2 class="section-title">Стиль Коши</h2>
@@ -1592,7 +1626,7 @@ function renderSettings() {
   </div>
 
   ${reminderSettings(state.data,icon)}
-  <div class="card">
+${privacy.open ? '' : `  <div class="card">
     <h2 class="section-title">Синхронизация GitHub</h2>
     <div class="${statusClass} mt-12">${esc(statusText)}</div>
 
@@ -1634,6 +1668,7 @@ function renderSettings() {
     </details>
   </div>
 
+`}
   <div class="card">
     <h2 class="section-title">Резервная копия</h2>
     <p class="small muted">JSON содержит дневник, ночные записки и аптечку, включая фото, сообщения и номер близкого. Храни файл в надёжном месте.</p>
@@ -1653,7 +1688,10 @@ function renderSettings() {
 /* ---------- Render & Binding ---------- */
 
 let lastScreen = '';
+let unbindQuiet = null;
 function render() {
+  unbindQuiet?.();
+  unbindQuiet = null;
   const scrollTop = appEl.querySelector('main')?.scrollTop || 0;
   const active = document.activeElement;
   const focusKey = active?.getAttributeNames().find(key => key.startsWith('data-'));
@@ -1662,7 +1700,7 @@ function render() {
   if (!state.data.profile.onboardingDone && !['settings','wave','kit'].includes(state.route)) {
     state.route = 'onboarding';
   }
-  const step = { onboarding: state.onboardingStep, wave: state.waveDraft.step, fear: state.fearDraft.step }[state.route];
+  const step = { ritual: (state.ritual?.step ?? 0) + 1, onboarding: state.onboardingStep, wave: state.waveDraft.step, fear: state.fearDraft.step }[state.route];
   const screen = `${state.route}:${step || 0}`;
   const changed = screen !== lastScreen;
   lastScreen = screen;
@@ -1670,6 +1708,20 @@ function render() {
   appEl.classList.toggle('large-text',preference(state.data,'largeText'));
   appEl.classList.toggle('new-screen', changed);
   switch (state.route) {
+    case 'practices':
+      setTheme('home');
+      appEl.innerHTML = practiceScreen();
+      break;
+    case 'quiet':
+    case 'ritual': {
+      setTheme('home');
+      const first = favorites(state.data.kit)[0]?.exercise || 'sigh';
+      appEl.innerHTML = state.route === 'quiet'
+        ? quietScreen(state.data.profile.artStyle, first)
+        : ritualScreen(state.ritual || ritualStart('morning'), first);
+      unbindQuiet = bindQuiet(appEl, () => navigate('home'));
+      break;
+    }
     case 'night':
       setTheme('night');
       appEl.innerHTML = nightScreen(state,renderKosha,esc);
@@ -1749,6 +1801,14 @@ function render() {
 }
 
 function bindDynamicHandlers() {
+  configurePrivacy(appEl,{data:state.data,blocked:()=>syncRunning || state.storageError || isGitHubConfigured(loadSyncSettings()),toast:showToast,
+    onLock:async()=>{await privacy.wait(); if(failures.size) return showToast('Не все изменения сохранены. Сначала экспортируй копию.',{isError:true});location.reload();}
+  });
+  appEl.querySelector('[data-forget-draft]')?.addEventListener('click',async()=>{
+    if(!window.confirm('Удалить незавершённую мысль на этом устройстве?'))return;
+    if(privacy.open && !await trackWrite('draft',privacy.saveDraft(null)))return;
+    ++draftVersion;draft=null;draftLabel='';startFearFlow();
+  });
   const actions = { state, persist:persistLocal, render, toast:showToast };
   appEl.querySelectorAll('[data-choice]').forEach(btn => {
     btn.onclick = () => {
@@ -1758,6 +1818,7 @@ function bindDynamicHandlers() {
       render();
     };
   });
+  if (state.route === 'practices') bindPractices(appEl);
   bindGifts(appEl,actions);
   bindNight(appEl,actions);
   bindJournal(appEl,state,render);
@@ -1791,6 +1852,17 @@ function bindDynamicHandlers() {
       const id = btn.dataset.quick;
       if (state.route === 'wave' || (state.route === 'kit' && state.kitFrom === 'wave')) resumePractice(id);
       else startWaveFlow(null, [], id);
+    };
+  });
+
+  appEl.querySelectorAll('[data-ritual]').forEach(btn => {
+    btn.onclick = () => { state.ritual = ritualStart(btn.dataset.ritual); navigate('ritual'); };
+  });
+  appEl.querySelectorAll('[data-ritual-next]').forEach(btn => {
+    btn.onclick = () => {
+      state.ritual = advanceRitual(state.ritual);
+      if (state.ritual) render();
+      else navigate('home');
     };
   });
 
@@ -1855,15 +1927,9 @@ function bindDynamicHandlers() {
     if (state.route === 'wave') startWaveFlow(w.afterScore, w.bodyParts);
     else startWaveFlow();
   });
-  appEl.querySelector('[data-dismiss-insight]')?.addEventListener('click', (e) => {
-    state.data.profile.dismissedInsightId = e.currentTarget.dataset.dismissInsight;
-    state.data.profile.updatedAt = Date.now();
-    persistLocal();
-    render();
-  });
-
   document.getElementById('fear-topic')?.addEventListener('change', event => {
     state.fearDraft.topic = event.target.value;
+    rememberDraft();
   });
   appEl.querySelectorAll('[data-topic-id]').forEach(select => {
     select.onchange = () => {
@@ -1880,6 +1946,7 @@ function bindDynamicHandlers() {
   appEl.querySelectorAll('[data-fear-score]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.fearDraft.anxietyBefore = Number(btn.dataset.fearScore);
+      rememberDraft();
       render();
     });
   });
@@ -1887,6 +1954,7 @@ function bindDynamicHandlers() {
     btn.addEventListener('click', () => {
       const delta = Number(btn.dataset.fearStepDelta);
       state.fearDraft.anxietyBefore = Math.max(1, Math.min(10, state.fearDraft.anxietyBefore + delta));
+      rememberDraft();
       triggerHaptic(10, state.data.profile.hapticEnabled);
       render();
     });
@@ -1895,6 +1963,7 @@ function bindDynamicHandlers() {
     btn.addEventListener('click', () => {
       cleanupSpeech();
       state.fearDraft.step = Number(btn.dataset.fearGoto);
+      rememberDraft();
       render();
     });
   });
@@ -1906,6 +1975,7 @@ function bindDynamicHandlers() {
   if (fearTextInput) {
     fearTextInput.addEventListener('input', () => {
       state.fearDraft.text = fearTextInput.value;
+      rememberDraft();
       const nextBtn = document.getElementById('fear-next-2');
       if (nextBtn) nextBtn.disabled = !state.fearDraft.text.trim();
       const tangleBox = document.getElementById('tangle-container');
@@ -1921,6 +1991,7 @@ function bindDynamicHandlers() {
       if (text && !FEAR_HINTS.includes(text) && !window.confirm('Заменить введённый текст примером?')) return;
       cleanupSpeech();
       state.fearDraft.text = btn.dataset.fearHint;
+      rememberDraft();
       btn.closest('details').open = false;
       render();
     });
@@ -1935,6 +2006,7 @@ function bindDynamicHandlers() {
     probSlider.addEventListener('input', () => {
       const val = Number(probSlider.value);
       state.fearDraft.probability = val;
+      rememberDraft();
       const numEl = document.getElementById('prob-num');
       if (numEl) {
         numEl.textContent = `${val}%`;
@@ -1947,6 +2019,7 @@ function bindDynamicHandlers() {
   appEl.querySelectorAll('[data-fear-horizon]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.fearDraft.horizon = btn.dataset.fearHorizon;
+      rememberDraft();
       render();
     });
   });
@@ -1954,12 +2027,14 @@ function bindDynamicHandlers() {
   if (fearPlanInput) {
     fearPlanInput.addEventListener('input', () => {
       state.fearDraft.planIfWorst = fearPlanInput.value;
+      rememberDraft();
     });
   }
-  appEl.querySelector('[data-fear-save]')?.addEventListener('click', () => {
+  appEl.querySelector('[data-fear-save]')?.addEventListener('click', async e => {
+    e.currentTarget.disabled=true;
     const now = Date.now();
     const item = {
-      id: uid('fear'),
+      id: state.fearDraft.id || uid('fear'),
       text: state.fearDraft.text.trim(),
       topic: state.fearDraft.topic,
       anxietyBefore: state.fearDraft.anxietyBefore,
@@ -1986,7 +2061,8 @@ function bindDynamicHandlers() {
       });
     }
     state.fearDraft.step = 4;
-    persistLocal();
+    clearDraftOnCommit=true;
+    if(await persistLocal()){++draftVersion;draft=null;draftLabel='';clearDraftOnCommit=false;}
     playGentleTone(432, state.data.profile.soundEnabled);
     render();
   });
@@ -2257,7 +2333,7 @@ function bindDynamicHandlers() {
     state.capsuleDraft.dirty = true;
     state.capsuleDraft.note = e.target.value;
   });
-  appEl.querySelector('[data-capsule-save]')?.addEventListener('click', () => {
+  appEl.querySelector('[data-capsule-save]')?.addEventListener('click', async () => {
     const now = Date.now();
     const existing = latestCapsule();
     if (state.capsuleDraft.base !== (existing?.updatedAt ?? null) &&
@@ -2272,7 +2348,7 @@ function bindDynamicHandlers() {
     const firstFlower = giveGift(state.data,'flower');
     state.capsuleDraft.base = now;
     state.capsuleDraft.dirty = false;
-    persistLocal();
+    await persistLocal();
     if (state.route === 'capsule') navigate('home');
     else {
       state.eveningTab = 'checks';
@@ -2294,7 +2370,7 @@ function bindDynamicHandlers() {
     });
   });
   appEl.querySelectorAll('[data-verdict]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const [fearId, verdict] = btn.dataset.verdict.split(':');
       const fear = state.data.fears.find((f) => f.id === fearId);
       if (!fear) return;
@@ -2304,7 +2380,7 @@ function bindDynamicHandlers() {
       fear.checkedAt = now;
       fear.updatedAt = now;
       delete state.outcomeNotes[fearId];
-      persistLocal();
+      await persistLocal();
       triggerHaptic(18, state.data.profile.hapticEnabled);
       if (!state.storageError) showToast(verdict === 'no' ? 'Записали факт: не сбылось' : 'Факт сохранён');
       render();
@@ -2322,7 +2398,7 @@ function bindDynamicHandlers() {
   const planAction = document.getElementById('plan-action');
   if (planTrigger) planTrigger.addEventListener('input', () => { state.newPlanTrigger = planTrigger.value; });
   if (planAction) planAction.addEventListener('input', () => { state.newPlanAction = planAction.value; });
-  appEl.querySelector('[data-plan-add]')?.addEventListener('click', () => {
+  appEl.querySelector('[data-plan-add]')?.addEventListener('click', async () => {
     const t = state.newPlanTrigger.trim();
     const a = state.newPlanAction.trim();
     if (!t || !a) {
@@ -2333,7 +2409,7 @@ function bindDynamicHandlers() {
     state.data.plans.unshift({ id: uid('plan'), trigger: t, action: a, createdAt: now, updatedAt: now });
     state.newPlanTrigger = '';
     state.newPlanAction = '';
-    persistLocal();
+    await persistLocal();
     if (!state.storageError) showToast('План сохранён');
     render();
   });
@@ -2362,12 +2438,12 @@ function bindDynamicHandlers() {
     });
   });
   appEl.querySelectorAll('[data-fear-delete]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       if (!window.confirm('Удалить эту запись из дневника и статистики?')) return;
       const id = btn.dataset.fearDelete;
       state.data.fears = state.data.fears.filter((f) => f.id !== id);
       state.data.deletedIds.unshift({ id, deletedAt: Date.now() });
-      persistLocal();
+      await persistLocal();
       if (!state.storageError) showToast('Запись удалена');
       render();
     });
@@ -2474,6 +2550,7 @@ function bindDynamicHandlers() {
   });
 
   appEl.querySelector('[data-export-json]')?.addEventListener('click', () => {
+    if(privacy.open && !window.confirm('Скачать открытую копию без пароля? Любой, кто получит файл, сможет прочитать записи.'))return;
     const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2495,7 +2572,7 @@ function bindDynamicHandlers() {
         const parsed = readDataset(JSON.parse(text));
         if (!window.confirm('Объединить копию с дневником? При совпадении записей останется более свежая версия.')) return;
         state.data = mergeDatasets(state.data, parsed);
-        persistLocal();
+        await persistLocal();
         if (!state.storageError) showToast('Копия объединена с дневником');
         render();
       } catch {
@@ -2561,6 +2638,7 @@ function runBreathCycle() {
 }
 
 function toggleVoiceInput(btn) {
+  if (privacy.open) return;
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Rec) {
     showToast('Голосовой ввод не поддерживается в этом браузере', { isError: true });
@@ -2587,6 +2665,7 @@ function toggleVoiceInput(btn) {
         transcript += event.results[i][0].transcript;
       }
       state.fearDraft.text = (base + transcript).trim().slice(0, 240);
+      rememberDraft();
       const input = document.getElementById('fear-text-input');
       if (input) input.value = state.fearDraft.text;
       const nextBtn = document.getElementById('fear-next-2');
@@ -2621,6 +2700,7 @@ function toggleVoiceInput(btn) {
 /* ---------- Boot ---------- */
 
 async function boot() {
+  if(privacy.open)installScreenCurtain(appEl,cleanupSpeech);
   const url = new URL(location.href);
   if (url.searchParams.get('view') === 'evening' && state.data.profile.onboardingDone) {
     state.route = 'evening';
@@ -2657,6 +2737,7 @@ async function boot() {
   tick();
   setInterval(tick, 15000);
   window.addEventListener('pagehide', () => {
+    if (state.route === 'practices') closePractices();
     if (state.route === 'night') stopNight();
     if (state.route === 'wave' && state.waveDraft.step === 2) pausePractice();
   });
@@ -2679,6 +2760,9 @@ async function boot() {
   });
 }
 
+window.addEventListener('beforeunload', e=>{
+  if(privacy.open && (pending || failures.size)){e.preventDefault();e.returnValue='';}
+});
 void boot();
 
 // Some touch browsers ignore viewport zoom limits. Preserve single-finger

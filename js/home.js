@@ -113,6 +113,9 @@ export function homeActions(first, saved) {
     <button type="button" data-quick="${first}">
       ${icon('wave',28)}<span>Меня накрывает<small>${hint}</small></span>${icon('back',19)}
     </button>
+    <button type="button" data-nav="quiet">
+      ${icon('paw',26)}<span>Просто побудь со мной<small>Без заданий и оценок</small></span>${icon('back',19)}
+    </button>
     <button type="button" data-start-fear>
       ${icon('pencil',26)}<span>Записать мысль<small>Вернуться к ней позже</small></span>${icon('back',19)}
     </button>

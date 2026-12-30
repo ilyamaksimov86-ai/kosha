@@ -4,6 +4,7 @@ import { EXERCISES, TOPICS, validKitItem } from './insights.js';
 // Local data model, domain definitions, and deterministic conflict-free merge for GitHub sync.
 
 export const DATA_STORAGE_KEY = 'kosha_data_v1';
+export const VAULT_KEY = 'kosha_protected_device_v1';
 export const SYNC_SETTINGS_KEY = 'kosha_sync_settings_v1';
 export const DEFAULT_GH_REPO = 'ilyamaksimov86-ai/kosha-data';
 export const DEFAULT_GH_PATH = 'data.json';
@@ -307,6 +308,7 @@ export function loadLocalData() {
 
 export function saveLocalData(data) {
   try {
+    if (localStorage.getItem(VAULT_KEY) !== null) return false;
     localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(data));
     return true;
   } catch {

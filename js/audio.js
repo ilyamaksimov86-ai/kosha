@@ -68,9 +68,9 @@ export function playSoftPurrBurst(enabled = true) {
 }
 
 export function startAmbientPurr() {
-  if (purrActive) return;
+  if (purrActive) return true;
   const ctx = getCtx();
-  if (!ctx) return;
+  if (!ctx) return false;
 
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();
@@ -110,6 +110,7 @@ export function startAmbientPurr() {
 
   purrNodes = { osc, sub, lfo, master };
   purrActive = true;
+  return true;
 }
 
 export function stopAmbientPurr() {
