@@ -2,7 +2,6 @@
 // module receives diary text, stores an answer, or sends a request.
 import { icon, renderKoshaSvg } from './kosha-art.js';
 import { suggestedPractice, EXERCISES } from './insights.js';
-import { startAmbientPurr, stopAmbientPurr } from './audio.js';
 
 const rituals = {
   morning: { label:'Утренняя минутка', prompts:[
@@ -47,8 +46,6 @@ export function quietScreen(style, first) {
       </button>
       <p class="small quiet-whisper" role="status">Можно погладить Кошу.</p>
     </div>
-    <button type="button" class="quiet-sound" data-quiet-sound aria-pressed="false">Включить мурчание</button>
-    <p class="tiny quiet-audio-note">Тихая имитация мурчания</p>
   </main>`;
 }
 
@@ -83,22 +80,13 @@ export function ritualScreen(draft, first) {
 // the same single response. All temporary resources belong to this route.
 export function bindQuiet(root, leave) {
   const cat = root.querySelector('[data-pet-quiet]');
-  const toggle = root.querySelector('[data-quiet-sound]');
   const whisper = root.querySelector('.quiet-whisper');
   const img = cat?.querySelector('img');
-  let timer = null, on = false, contact = null;
+  let timer = null, contact = null;
   const doc = root.ownerDocument;
-  const win = doc.defaultView;
   const abort = new AbortController();
   const options = {signal:abort.signal};
-  const resetSound = () => {
-    if (on) stopAmbientPurr();
-    on = false;
-    if (toggle) { toggle.setAttribute('aria-pressed','false'); toggle.textContent = 'Включить мурчание'; }
-  };
   doc.addEventListener('keydown', e => { if (e.key === 'Escape') leave(); }, options);
-  doc.addEventListener('visibilitychange', () => { if (doc.hidden) resetSound(); }, options);
-  win.addEventListener('pagehide',resetSound,options);
   if (img) {
     const calm = img.getAttribute('src');
     const happy = calm.replace('-calm.webp','-happy.webp');
@@ -116,13 +104,6 @@ export function bindQuiet(root, leave) {
       }
     },options);
     for (const event of ['pointerup','pointercancel','pointerleave']) cat.addEventListener(event,() => { contact = null; },options);
-    toggle.addEventListener('click',() => {
-      if (on) return resetSound();
-      try { on = startAmbientPurr() === true; } catch { on = false; }
-      toggle.setAttribute('aria-pressed',String(on));
-      toggle.textContent = on ? 'Выключить мурчание' : 'Включить мурчание';
-      if (!on) whisper.textContent = 'Звук недоступен. Можно остаться в тишине.';
-    },options);
   }
-  return () => { abort.abort(); clearTimeout(timer); resetSound(); };
+  return () => { abort.abort(); clearTimeout(timer); };
 }

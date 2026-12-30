@@ -8,7 +8,7 @@ test('presence is silent, ungraded, and does not require stroking the cat', () =
   assert.match(html,/data-pet-quiet/);
   assert.match(html,/data-nav="home"/);
   assert.match(html,/data-quick="stone"/);
-  assert.doesNotMatch(html,/<audio|<form|<input|data-score|таймер|балл/i);
+  assert.doesNotMatch(html,/<audio|<form|<input|data-score|data-quiet-sound|мурчание|таймер|балл/i);
   assert.match(quietScreen('" unsafe','bogus'),/pixar-calm\.webp/);
   assert.match(quietScreen('bogus','bogus'),/data-quick="sigh"/);
 });
