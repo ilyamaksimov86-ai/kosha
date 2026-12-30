@@ -1,11 +1,12 @@
 import { giveGift, greeting, preference, setPreference, shiftDay, weekStart } from './moments.js';
 import { journalScreen, bindJournal } from './calendar.js';
 import { nightScreen, morningCard, bindNight, stopNight } from './night.js';
-import { companionGift, giftsScreen, reward, bindGifts } from './companion.js';
+import { homeActions, homeScene } from './home.js';
+import { giftsScreen, reward, bindGifts } from './companion.js';
 import { bindReminders, checkReminder, reminderSettings } from './reminders.js';
 import { speakGuide, stopGuide } from './audio.js';
 import { renderKit, bindKit } from './kit.js';
-import { EXERCISES, TOPICS, favorites, practiceStats, similarFears, suggestedPractice, topicStats } from './insights.js';
+import { TOPICS, favorites, practiceStats, similarFears, suggestedPractice, topicStats } from './insights.js';
 import {
   BODY_PARTS,
   BUTTERFLY_TASKS,
@@ -245,14 +246,16 @@ function updateSyncButtonIndicators() {
   });
 }
 
-const stoneIntro = 'Почувствуй опору под ногами. Удерживай камень, сколько хочется. Потом найди пять вещей, которые видишь.';
+function guideEnabled() {
+  return preference(state.data,'voice') && !state.waveDraft.guideFailed;
+}
 
 function guideUnavailable() {
-  if (!preference(state.data,'voice')) return;
-  setPreference(state.data,'voice',false);
-  persistLocal();
+  // A playback failure on one device must not switch off the guide everywhere.
+  if (!guideEnabled()) return;
+  state.waveDraft.guideFailed = true;
   if (state.route === 'wave') render();
-  showToast('Русский голос недоступен. Проверь настройки речи на устройстве.', { isError:true });
+  showToast('Не удалось включить голос. Проверь звук и обнови приложение.', { isError:true });
 }
 
 function cleanupWaveTimers() {
@@ -385,8 +388,8 @@ function resumePractice(id) {
   if (w.breathActive) {
     trackExercise(id);
     runBreathCycle();
-  } else if (id === 'stone' && preference(state.data,'voice')) {
-    speakGuide(stoneIntro,guideUnavailable);
+  } else if (id === 'stone' && guideEnabled()) {
+    speakGuide('stone',guideUnavailable);
   }
   startWaveTimer();
   render();
@@ -615,74 +618,28 @@ function renderHome() {
   const insight = getLatestInsight();
   const name = (state.data.profile.userName || '').trim();
   const hello = greeting(state.data);
-  const koshaMood = state.koshaMoodTemp || hello.mood;
+  const tint = {morning:'#f8eedf',day:'#e6f2ee',evening:'#f7dcd2',night:'#262e49'};
+  if (metaTheme) metaTheme.setAttribute('content',tint[hello.period]);
 
   const subtitle = state.koshaPhrase || hello.line;
 
   return `
-<main class="screen">
+<main class="screen today period-${hello.period}">
   <header class="topbar">
     <span class="topbar-meta">${esc(formatTodayRu())}</span>
     <div class="topbar-actions">
-      <button type="button" class="butterfly-chip tabular" data-nav="butterflies" aria-label="Твои бабочки: ${bfDone} из 10">
-        ${renderButterflyIcon(bfDone > 0 ? '#89A484' : '#B4A28D', 20)}
-        <span>Бабочки ${bfDone}/10</span>
+      <button type="button" class="home-butterflies" data-nav="butterflies" aria-label="Бабочки · ${bfDone} из 10">
+        ${renderButterflyIcon('#b78e63',23)} Бабочки
       </button>
       <button type="button" class="${syncBtnClass()}" data-nav="settings" data-sync-indicator aria-label="Настройки и синхронизация GitHub">
         ${isGitHubConfigured(state.sync) ? icon('cloud', 18) : icon('settings', 18)}
       </button>
     </div>
   </header>
-
-  <div>
-    <h1 class="display-title">${hello.title}${name ? `, <span class="accent">${esc(name)}</span>` : ''}.</h1>
-    <p class="subtitle" role="status">${esc(subtitle)}</p>
-  </div>
-
-  <div class="kosha-stage companion ${hello.period}${state.koshaMoodTemp ? ' petted' : ''}">
-    <div class="kosha-ring r2"></div>
-    <div class="kosha-ring r1"></div>
-    ${renderButterfliesOrbit(bfDone, 108)}
-    ${hello.period === 'day' ? `<span class="playmate">${renderButterflyIcon('#ce895f',24)}</span>` : ''}
-    ${state.koshaMoodTemp ? `<span class="pet-spark">${icon('heart',28)}</span>` : ''}
-    ${companionGift(state.data)}
-    <button type="button" class="kosha-tap" data-pet-kosha aria-label="Погладить Кошу Москву">
-      ${renderKosha({ mood: koshaMood, size: 190 })}
-    </button>
-  </div>
-
-
-  <div class="home-choices">
-    <button type="button" class="btn btn-primary" data-quick="${first}">
-      <span>Меня накрывает</span><small>${EXERCISES[first]}</small>
-    </button>
-    <button type="button" class="btn btn-secondary" data-start-fear>
-      <span>Мне тревожно</span><small>Записать мысль</small>
-    </button>
-  </div>
-
-  <div class="quick-grid">
-    <button type="button" class="quick-tile" data-start-wave>
-      <span class="quick-tile-icon wave">${icon('wave', 17)}</span>
-      <span class="quick-tile-title">Волна</span>
-      <span class="quick-tile-sub">С оценкой</span>
-    </button>
-    <button type="button" class="quick-tile" data-nav="capsule">
-      <span class="quick-tile-icon capsule">${icon('mail', 16)}</span>
-      <span class="quick-tile-title">Капсула</span>
-      <span class="quick-tile-sub">${todayCapsule ? 'Сохранена' : 'Записать'}</span>
-    </button>
-    <button type="button" class="quick-tile" data-kit>
-      <span class="quick-tile-icon evening">${icon('plus', 18)}</span>
-      <span class="quick-tile-title">Аптечка</span>
-      <span class="quick-tile-sub">Мои опоры</span>
-    </button>
-  </div>
-
-  <div class="home-links">
-    <button type="button" data-nav="night">${icon('moon',17)} Уснуть с Кошей</button>
-    <button type="button" data-nav="gifts">${icon('gift',17)} Подарки</button>
-  </div>
+  <h1 class="display-title">${hello.title}${name ? `, ${esc(name)}` : ''}</h1>
+  <p class="subtitle" role="status">${esc(subtitle)}</p>
+  ${homeScene(state.data,hello,Boolean(state.koshaMoodTemp))}
+  ${homeActions(first,Boolean(todayCapsule))}
   ${morningCard(state.data,esc)}
   ${dueCount ? `<button type="button" class="btn btn-secondary btn-full mt-12" data-nav="evening">Вечер · к проверке ${dueCount}</button>` : ''}
 
@@ -974,7 +931,7 @@ function renderWaveFlow() {
     } else {
       const groundItems = [
         '5 вещей, которые я вижу вокруг',
-        '4 ощущения на коже (одежда, опора, воздух)',
+        '4 ощущения в теле (одежда, опора, воздух)',
         '3 звука, которые слышно прямо сейчас',
         '2 запаха (или просто вдохни воздух)',
         '1 медленный глоток воды или выдох',
@@ -1014,8 +971,8 @@ function renderWaveFlow() {
   </div>
 
   ${practiceBody}
-  ${w.practice !== 'grid' ? `<button type="button" class="guide-button" data-guide aria-pressed="${preference(state.data,'voice')}">
-    ${icon('mic',16)} Голос Коши · ${preference(state.data,'voice') ? 'вкл' : 'выкл'}
+  ${w.practice !== 'grid' ? `<button type="button" class="guide-button" data-guide aria-pressed="${guideEnabled()}">
+    ${icon('volumeOn',16)} Голос Коши · ${guideEnabled() ? 'вкл' : 'выкл'}
   </button>` : ''}
 
   <div class="flow-footer">
@@ -1606,6 +1563,10 @@ function renderSettings() {
 
   <div class="card">
     <h2 class="section-title">Предпочтения</h2>
+    <div class="toggle-row">
+      <span>Крупный текст</span>
+      <button type="button" class="switch${preference(state.data,'largeText') ? ' on' : ''}" data-choice="largeText" aria-label="Крупный текст"></button>
+    </div>
     <div class="field mt-12">
       <label for="pref-name">Как обращаться</label>
       <input id="pref-name" class="input" type="text" value="${esc(state.data.profile.userName)}" placeholder="Имя (необязательно)" maxlength="40">
@@ -1706,6 +1667,7 @@ function render() {
   const changed = screen !== lastScreen;
   lastScreen = screen;
   appEl.dataset.route = state.route;
+  appEl.classList.toggle('large-text',preference(state.data,'largeText'));
   appEl.classList.toggle('new-screen', changed);
   switch (state.route) {
     case 'night':
@@ -1788,20 +1750,28 @@ function render() {
 
 function bindDynamicHandlers() {
   const actions = { state, persist:persistLocal, render, toast:showToast };
+  appEl.querySelectorAll('[data-choice]').forEach(btn => {
+    btn.onclick = () => {
+      const key = btn.dataset.choice;
+      setPreference(state.data,key,!preference(state.data,key));
+      persistLocal();
+      render();
+    };
+  });
   bindGifts(appEl,actions);
   bindNight(appEl,actions);
   bindJournal(appEl,state,render);
   bindReminders(appEl,actions);
   appEl.querySelector('[data-guide]')?.addEventListener('click', () => {
-    const on = !preference(state.data,'voice');
+    const on = !guideEnabled();
+    state.waveDraft.guideFailed = false;
     setPreference(state.data,'voice',on);
     persistLocal();
     render();
     if (!on) return stopGuide();
     const w = state.waveDraft;
-    if (w.practice === 'breath' && w.breathActive) speakGuide(w.phaseLabel,guideUnavailable);
-    else speakGuide(w.practice === 'stone' ? stoneIntro :
-      'Я рядом. Нажми на кнопку, когда захочешь начать.', guideUnavailable);
+    if (w.practice === 'breath' && w.breathActive) speakGuide(w.phaseCue,guideUnavailable,w.phaseEnd);
+    else speakGuide(w.practice === 'stone' ? 'stone' : 'welcome', guideUnavailable);
   });
   if (state.route === 'kit') {
     bindKit(appEl, {
@@ -1864,7 +1834,10 @@ function bindDynamicHandlers() {
   appEl.querySelector('[data-pet-kosha]')?.addEventListener('click', () => {
     const phrase = KOSHA_PHRASES[Math.floor(Math.random() * KOSHA_PHRASES.length)];
     state.koshaPhrase = phrase;
-    if (reward(state.data,'leaf',showToast)) persistLocal();
+    if (giveGift(state.data,'leaf')) {
+      state.koshaPhrase = 'Мурр! Принесла тебе листик мяты.';
+      persistLocal();
+    }
     state.koshaMoodTemp = 'happy';
     playSoftPurrBurst(state.data.profile.soundEnabled);
     triggerHaptic(18, state.data.profile.hapticEnabled);
@@ -2066,8 +2039,8 @@ function bindDynamicHandlers() {
       cleanupWaveTimers();
       startWaveTimer();
       state.waveDraft.practice = btn.dataset.wavePractice;
-      if (state.waveDraft.practice === 'stone' && preference(state.data,'voice')) {
-        speakGuide(stoneIntro,guideUnavailable);
+      if (state.waveDraft.practice === 'stone' && guideEnabled()) {
+        speakGuide('stone',guideUnavailable);
       }
       if (state.waveDraft.practice === 'grid' && state.waveDraft.gridNumbers.length === 0) {
         state.waveDraft.gridNumbers = shuffled16();
@@ -2184,9 +2157,9 @@ function bindDynamicHandlers() {
       trackExercise('stone');
       const idx = Number(btn.dataset.groundCheck);
       state.waveDraft.groundChecks[idx] = !state.waveDraft.groundChecks[idx];
-      if (state.waveDraft.groundChecks[idx] && preference(state.data,'voice')) {
-        const next = appEl.querySelectorAll('[data-ground-check]')[state.waveDraft.groundChecks.indexOf(false)];
-        speakGuide(next?.textContent.trim() || 'Я рядом. Можно отдохнуть.',guideUnavailable);
+      if (state.waveDraft.groundChecks[idx] && guideEnabled()) {
+        const next = state.waveDraft.groundChecks.indexOf(false);
+        speakGuide(['five','four','three','two','one'][next] || 'rest',guideUnavailable);
       }
       triggerHaptic(10, state.data.profile.hapticEnabled);
       render();
@@ -2560,14 +2533,14 @@ function runBreathCycle() {
   const phases =
     state.waveDraft.breathMode === 'sigh'
       ? [
-          { label: 'Спокойный вдох', ms: 2600 },
-          { label: 'Короткий довдох', ms: 1200 },
-          { label: 'Длинный мягкий выдох', ms: 5200 },
+          { label: 'Спокойный вдох', cue: 'inhale', ms: 2600 },
+          { label: 'Короткий довдох', cue: 'more', ms: 1200 },
+          { label: 'Длинный мягкий выдох', cue: 'exhale', ms: 5200 },
         ]
       : [
-          { label: 'Вдох', ms: 4000 },
-          { label: 'Пауза', ms: 4000 },
-          { label: 'Медленный выдох', ms: 6000 },
+          { label: 'Вдох', cue: 'inhale', ms: 4000 },
+          { label: 'Пауза', cue: 'pause', ms: 4000 },
+          { label: 'Медленный выдох', cue: 'exhale', ms: 6000 },
         ];
 
   let idx = 0;
@@ -2575,10 +2548,9 @@ function runBreathCycle() {
     if (!state.waveDraft.breathActive || state.route !== 'wave' || state.waveDraft.step !== 2) return;
     const phase = phases[idx % phases.length];
     state.waveDraft.phaseLabel = phase.label;
-    if (preference(state.data,'voice')) {
-      const cue = ['Вдох', state.waveDraft.breathMode === 'sigh' ? 'Ещё' : 'Пауза', 'Мягкий выдох'][idx % 3];
-      speakGuide(cue,guideUnavailable);
-    }
+    state.waveDraft.phaseCue = phase.cue;
+    state.waveDraft.phaseEnd = performance.now() + phase.ms;
+    if (guideEnabled()) speakGuide(phase.cue,guideUnavailable,state.waveDraft.phaseEnd);
     const lbl = document.getElementById('breath-phase');
     if (lbl) lbl.textContent = phase.label;
     triggerHaptic(14, state.data.profile.hapticEnabled);

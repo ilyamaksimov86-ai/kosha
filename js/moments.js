@@ -39,12 +39,14 @@ export const GIFTS = {
   flower: ['Ромашка', 'У этой ромашки все лепестки говорят «можно отдохнуть».'],
   feather: ['Пёрышко', 'Пока я за ним гонялась, оно само село мне на нос.'],
 };
-const defaults = { sound: 'purr', minutes: 20, voice: false, reminder: false, selected: '' };
+export const WEATHER = { clear:'Ясно', clouds:'Облака', rain:'Дождь', snow:'Снег' };
+const defaults = { largeText:false, garden:true, weather:'clear', sound: 'purr', minutes: 20, voice: false, reminder: false, selected: '' };
 
 export function validPreference(p) {
   if (!Number.isFinite(p.updatedAt)) return false;
   switch (p.id) {
-    case 'voice': case 'reminder': return typeof p.value === 'boolean';
+    case 'weather': return typeof p.value === 'string' && Object.hasOwn(WEATHER, p.value);
+    case 'garden': case 'largeText': case 'voice': case 'reminder': return typeof p.value === 'boolean';
     case 'minutes': return [10,20,30].includes(p.value);
     case 'sound': return typeof p.value === 'string' && Object.hasOwn(SOUNDS, p.value);
     case 'selected': return typeof p.value === 'string' && (!p.value || Object.hasOwn(GIFTS, p.value));
@@ -92,7 +94,7 @@ export function timeOfDay(hour) {
 
 export function greeting(data, now = Date.now()) {
   const period = timeOfDay(new Date(now).getHours());
-  const mood = { morning:'calm', day:'happy', evening:'sleeping', night:'sleeping' }[period];
+  const mood = { morning:'calm', day:'calm', evening:'sleeping', night:'sleeping' }[period];
   const title = { morning:'Доброе утро', day:'Добрый день', evening:'Добрый вечер', night:'Доброй ночи' }[period];
   const fresh = t => t && t <= now && now - t < 60 * 60 * 1000;
   const events = [
@@ -102,7 +104,7 @@ export function greeting(data, now = Date.now()) {
       [f.createdAt, 'Мысль записана. Можно сделать паузу.']),
     ...data.morningNotes.map(n => [n.createdAt, 'Я поберегу твою записку до утра.']),
   ].filter(([time]) => fresh(time)).sort((a,b) => b[0] - a[0]);
-  const line = { morning:'Потягиваюсь на солнышке. Погладишь меня?', day:'Ловлю бабочек. Поиграем?',
+  const line = { morning:'Я рядом. Погладишь меня?', day:'Ловлю бабочек. Поиграем?',
     evening:'Сворачиваюсь клубочком. Садись рядом.', night:'Тихонько мурчу. Можно просто полежать.' }[period];
   return { period, title, mood, line: events[0]?.[1] || line };
 }

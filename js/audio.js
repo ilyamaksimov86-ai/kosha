@@ -157,48 +157,85 @@ export function playGentleTone(freq = 396, enabled = true) {
   osc.stop(now + 0.95);
 }
 
-// Speech is opt-in. Only fixed instructions are spoken, never diary entries.
-let utterance = null;
+// Fixed, offline Russian prompts. Offsets and durations in the app's voice track.
+// A newer cue always replaces the previous one, even during the first decode.
+export const GUIDE_CUES = {
+  welcome: [0.000, 3.750],
+  inhale: [4.000, 1.840],
+  more: [6.090, 1.090],
+  exhale: [7.430, 2.290],
+  pause: [9.970, 1.840],
+  stone: [12.060, 9.820],
+  five: [22.130, 3.220],
+  four: [25.600, 2.350],
+  three: [28.200, 3.260],
+  two: [31.710, 3.140],
+  one: [35.100, 2.580],
+  rest: [37.930, 3.770],
+  bedtime: [41.950, 24.370],
+};
+
+let track = null;
+let activeCue = null;
+
 export function stopGuide() {
-  if (!utterance) return;
-  utterance = null;
-  window.speechSynthesis?.cancel();
+  const cue = activeCue;
+  if (!cue) return;
+  activeCue = null;
+  if (cue.source) {
+    cue.source.onended = () => cue.gain.disconnect();
+    const now = cue.source.context.currentTime;
+    cue.gain.gain.setTargetAtTime(0, now, 0.008);
+    cue.source.stop(now + 0.04);
+  }
   window.dispatchEvent(new Event('guideend'));
 }
 
 export function guidePlaying() {
-  return Boolean(utterance);
+  return activeCue !== null;
 }
 
-export function speakGuide(text, onUnavailable) {
+async function loadGuide(ctx) {
+  const response = await fetch(new URL('../assets/voice/kosha-ru.mp3', import.meta.url));
+  if (!response.ok) throw new Error('Нет записи');
+  return ctx.decodeAudioData(await response.arrayBuffer());
+}
+
+export async function speakGuide(id, onUnavailable, phaseEnd = Infinity) {
   stopGuide();
-  const synth = window.speechSynthesis;
-  if (!synth || !window.SpeechSynthesisUtterance) return onUnavailable();
+  const cue = {};
+  activeCue = cue;
   try {
-    const line = new window.SpeechSynthesisUtterance(text);
-    line.lang = 'ru-RU';
-    const voices = synth.getVoices().filter(v => /^ru([-_]|$)/i.test(v.lang));
-    const russian = voices.find(v => v.localService) || voices[0];
-    if (russian) line.voice = russian;
-    line.rate = 0.9;
-    line.volume = 0.72;
-    line.onerror = () => {
-      if (utterance === line) {
-        utterance = null;
-        onUnavailable();
-      }
-    };
-    line.onend = () => {
-      if (utterance === line) {
-        utterance = null;
+    const ctx = getCtx();
+    if (!ctx || !Object.hasOwn(GUIDE_CUES,id)) throw new Error('Нет звука');
+    track ??= loadGuide(ctx).catch(error => { track = null; throw error; });
+    const buffer = await track;
+    if (activeCue !== cue) return;
+    const [offset, duration] = GUIDE_CUES[id];
+    // If enabled midway through a breath, wait for the next full prompt.
+    if (performance.now() + duration * 1000 > phaseEnd) {
+      activeCue = null;
+      return;
+    }
+    cue.source = ctx.createBufferSource();
+    cue.source.buffer = buffer;
+    cue.gain = ctx.createGain();
+    cue.gain.gain.value = id === 'bedtime' ? 0.58 : 0.74;
+    cue.source.connect(cue.gain);
+    cue.gain.connect(ctx.destination);
+    cue.source.onended = () => {
+      cue.gain.disconnect();
+      if (activeCue === cue) {
+        activeCue = null;
         window.dispatchEvent(new Event('guideend'));
       }
     };
-    utterance = line;
-    synth.speak(line);
+    cue.source.start(0,offset,duration);
   } catch {
-    utterance = null;
-    onUnavailable();
+    if (activeCue === cue) {
+      activeCue = null;
+      onUnavailable();
+    }
   }
 }
 

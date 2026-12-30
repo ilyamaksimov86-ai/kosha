@@ -1,5 +1,5 @@
 import { icon } from './kosha-art.js';
-import { GIFTS, preference, setPreference, giveGift } from './moments.js';
+import { GIFTS, WEATHER, preference, setPreference, giveGift } from './moments.js';
 import { EXERCISES, favorites, practiceStats } from './insights.js';
 
 export function giftArt(id, size = 52) {
@@ -15,8 +15,10 @@ export function giftArt(id, size = 52) {
 
 export function companionGift(data) {
   const selected = preference(data,'selected');
-  if (!selected || !data.gifts.some(g => g.id === selected)) return '';
-  return `<button type="button" class="stage-gift" data-nav="gifts" aria-label="Подарки Москвы · ${GIFTS[selected][0]}">${giftArt(selected,40)}</button>`;
+  const label = data.gifts.some(g => g.id === selected) ? GIFTS[selected]?.[0] : '';
+  return `<button type="button" class="stage-gift" data-nav="gifts" aria-label="Подарки Москвы${label ? ' · '+label : ''}">
+    <span>${label ? giftArt(selected,23) : icon('gift',19)}Подарки</span>
+  </button>`;
 }
 
 export function giftsScreen(data, cat) {
@@ -32,6 +34,18 @@ export function giftsScreen(data, cat) {
     <h1 class="page-title">Подарки Москвы</h1>
     <p class="subtitle">${data.gifts.length ? 'Выбери, что оставить рядом со мной на главной.' : 'Погладь меня на главной. У меня для тебя кое-что есть.'}</p>
     ${favorite || regular ? `<p class="small">${favorite ? 'Помню твоё избранное' : 'Часто замечаю тебя за упражнением'} «${EXERCISES[favorite || regular.id]}».</p>` : ''}
+    <section class="card garden-settings mt-16">
+      <h2 class="section-title">Полянка Москвы</h2>
+      <div class="chip-wrap mt-12" role="group" aria-label="Погода на главной">
+        ${Object.entries(WEATHER).map(([key,label]) =>
+          `<button type="button" class="chip${preference(data,'weather') === key ? ' selected' : ''}" data-weather="${key}">${label}</button>`).join('')}
+      </div>
+      <div class="toggle-row mt-8">
+        <span>Украсить полянку</span>
+        <button type="button" class="switch${preference(data,'garden') ? ' on' : ''}" data-choice="garden" aria-label="Украсить полянку"></button>
+      </div>
+      <p class="small muted">Другие находки появятся в траве. Вместе со звездой Москва получит подушку.</p>
+    </section>
     ${data.gifts.map(g => `<button type="button" class="card gift-item" data-gift="${g.id}" aria-pressed="${g.id===selected}">
       ${giftArt(g.id)}
       <span><strong>${GIFTS[g.id][0]}</strong><span>${GIFTS[g.id][1]}</span>
@@ -47,6 +61,13 @@ export function reward(data, id, toast) {
 }
 
 export function bindGifts(root, { state, render, persist }) {
+  root.querySelectorAll('[data-weather]').forEach(btn => {
+    btn.onclick = () => {
+      setPreference(state.data, 'weather', btn.dataset.weather);
+      persist();
+      render();
+    };
+  });
   root.querySelectorAll('[data-gift]').forEach(btn => {
     btn.onclick = () => {
       const id = btn.dataset.gift;

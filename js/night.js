@@ -5,6 +5,7 @@ import { playSoundscape, stopGuide, speakGuide, guidePlaying } from './audio.js'
 import { reward } from './companion.js';
 
 let end = 0, timer = null, silence = null;
+let dimTimer = null;
 let currentSound = '', duration = 0;
 const clock = time => new Date(time).toLocaleTimeString('ru-RU', {hour:'2-digit',minute:'2-digit'});
 const remaining = () => {
@@ -13,6 +14,7 @@ const remaining = () => {
 };
 
 export function stopNight() {
+  clearTimeout(dimTimer);
   clearInterval(timer);
   timer = null;
   silence?.();
@@ -42,6 +44,7 @@ export function nightScreen(state, cat, esc) {
   const minutes = end ? duration : preference(state.data,'minutes');
   const symbol = { purr:'paw', rain:'rain', fire:'fire', sea:'wave' };
   return `<main class="screen no-nav night">
+    <button type="button" class="wake-night" hidden>Показать настройки</button>
     <header class="topbar">
       <button type="button" class="icon-btn" data-nav="${state.nightFrom}" aria-label="Закрыть ночной режим">${icon('close')}</button>
       <span class="topbar-meta">${end ? 'Звук до ' + clock(end) : 'Москва рядом'}</span>
@@ -53,10 +56,10 @@ export function nightScreen(state, cat, esc) {
       ${cat({ mood:'sleeping', size:186 })}
     </div>
     <div class="night-sounds" role="group" aria-label="Звуки для сна">
-      ${Object.entries(SOUNDS).map(([id,label]) => `<button type="button" data-sound="${id}" aria-pressed="${sound===id}">${icon(symbol[id],22)}${label}</button>`).join('')}
+      ${Object.entries(SOUNDS).map(([id,label]) => `<button type="button" data-sound="${id}" aria-pressed="${sound===id}">${icon(symbol[id],22)}${label}${sound === id ? icon('check',13) : ''}</button>`).join('')}
     </div>
     <div class="night-length" role="group" aria-label="Таймер сна">
-      ${[10,20,30].map(n=>`<button type="button" data-length="${n}" aria-pressed="${minutes===n}" ${end ? 'disabled' : ''}>${n} мин</button>`).join('')}
+      ${[10,20,30].map(n=>`<button type="button" data-length="${n}" aria-pressed="${minutes===n}" ${end ? 'disabled' : ''}>${minutes === n ? icon('check',14) : ''}${n} мин</button>`).join('')}
     </div>
     <button type="button" class="btn btn-full btn-primary tabular" data-night-toggle>${end ? 'Остановить · <span id="countdown">'+remaining()+'</span>' : 'Включить · ' + SOUNDS[sound]}</button>
     <p class="small muted center">${end ? 'Звук плавно стихнет к концу таймера.' : 'Оставь экран открытым. При блокировке звук может прерваться.'}</p>
@@ -71,6 +74,28 @@ export function nightScreen(state, cat, esc) {
     </details>
     ${morningCard(state.data,esc,true)}
   </main>`;
+}
+
+// Let the listener stop immediately. Other controls return on the first tap.
+function autoDim(screen) {
+  const wake = screen.querySelector('.wake-night');
+  const reset = () => {
+    if (!screen.isConnected) return;
+    clearTimeout(dimTimer);
+    screen.classList.remove('dimmed');
+    wake.hidden = true;
+    if (!end) return;
+    dimTimer = setTimeout(() => {
+      if (!end || !screen.isConnected || screen.querySelector('details[open], textarea:focus, :focus-visible')) return;
+      if (guidePlaying()) return reset();
+      screen.classList.add('dimmed');
+      wake.hidden = false;
+    }, 7000);
+  };
+  screen.addEventListener('click', () => { if (screen.isConnected) reset(); });
+  screen.addEventListener('keydown', reset);
+  screen.addEventListener('toggle', reset, true);
+  reset();
 }
 
 export function bindNight(root, { state, render, toast, persist }) {
@@ -92,6 +117,7 @@ export function bindNight(root, { state, render, toast, persist }) {
     };
   });
   if (state.route !== 'night') return;
+  autoDim(root.querySelector('.night'));
   const fail = () => {
     stopNight();
     toast('Не удалось включить звук на этом устройстве.',{isError:true});
@@ -148,9 +174,9 @@ export function bindNight(root, { state, render, toast, persist }) {
     }
     guide.setAttribute('aria-pressed','true');
     guide.querySelector('span').textContent = 'Остановить голос';
-    speakGuide('Я рядом. Устройся поудобнее. Почувствуй, как подушка поддерживает голову. Можно опустить плечи. Дыши в своём ритме. Всё остальное подождёт до утра. Спокойной ночи.', () => {
+    speakGuide('bedtime', () => {
       if (state.route === 'night') render();
-      toast('Голос недоступен. Проверь русский голос в настройках устройства.');
+      toast('Не удалось включить голос. Проверь звук и обнови приложение.');
     });
   };
   const field = root.querySelector('#night-note');

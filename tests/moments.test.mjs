@@ -5,7 +5,7 @@ import { calendarAlarm, nextMorning, preference, setPreference, moveMonth, shift
   timeOfDay, greeting, weekSummary, giveGift, reminderDue } from '../js/moments.js';
 import { weeklyLetter } from '../js/calendar.js';
 import { morningCard } from '../js/night.js';
-import { soundTexture, playSoundscape, speakGuide, guidePlaying, stopGuide } from '../js/audio.js';
+import { soundTexture, playSoundscape } from '../js/audio.js';
 
 const time = s => +new Date(s);
 const note = { id:'morning_a_2', text:'<test>', createdAt:12, updatedAt:12, dueAt:30, done:false };
@@ -122,20 +122,61 @@ test('the audio clock has a hard stop even when the UI thread is suspended', t =
   assert.equal(stops.at(-1),22.23);
 });
 
-test('voice prompts do not queue, unavailable speech degrades gracefully', t => {
-  const lines = [];
-  let failures = 0;
-  globalThis.window = {dispatchEvent(){},SpeechSynthesisUtterance:class { constructor(text){this.text=text;} },
-    speechSynthesis:{getVoices:()=>[],speak:u=>lines.push(u),cancel:()=>lines.pop()}};
+test('recorded prompts cancel during loading, never overlap or start too late', async t => {
+  const { GUIDE_CUES, speakGuide, stopGuide, guidePlaying } = await import('../js/audio.js?prompts');
+  const starts = [], stops = [], sources = [];
+  const ctx = {
+    currentTime: 2, destination: {},
+    decodeAudioData: async () => ({}),
+    createGain: () => ({gain:{setTargetAtTime(){}},connect(){},disconnect(){}}),
+    createBufferSource() {
+      const source = {context:ctx, connect(){}, start(...args){starts.push(args);}, stop(at){stops.push(at);}};
+      sources.push(source);
+      return source;
+    },
+  };
+  globalThis.window = {dispatchEvent(){},AudioContext:class {constructor(){return ctx;}}};
   t.after(()=>{delete globalThis.window;});
-  speakGuide('Вдох',()=>failures++);
-  speakGuide('Выдох',()=>failures++);
-  assert.equal(lines.length,1);
-  assert.equal(lines[0].lang,'ru-RU');
-  assert.equal(lines[0].text,'Выдох');
+  let failures = 0;
+  const failed = () => failures++;
+  const request = t.mock.method(globalThis,'fetch',async () => new Response(new Uint8Array([1])));
+  const stopped = speakGuide('bedtime',failed);
   stopGuide();
+  await stopped;
+  assert.equal(starts.length,0);
+  await Promise.all([speakGuide('inhale',failed),speakGuide('exhale',failed)]);
+  assert.deepEqual(starts,[[0,...GUIDE_CUES.exhale]]);
+  await speakGuide('bedtime',failed);
+  sources[0].onended();
+  assert.equal(guidePlaying(),true);
+  assert.deepEqual(stops,[2.04]);
+  sources[1].onended();
   assert.equal(guidePlaying(),false);
-  delete window.speechSynthesis;
-  speakGuide('Вдох',()=>failures++);
+  await speakGuide('inhale',failed,performance.now()+100);
+  assert.equal(starts.length,2);
+  assert.equal(guidePlaying(),false);
+  assert.ok(GUIDE_CUES.inhale[1] <= 2.6 && GUIDE_CUES.more[1] <= 1.2);
+  assert.equal(request.mock.callCount(),1);
+  assert.match(request.mock.calls[0].arguments[0].pathname,/assets\/voice\/kosha-ru\.mp3$/);
+  assert.equal(failures,0);
+  await speakGuide('unknown',failed);
   assert.equal(failures,1);
+  assert.equal(guidePlaying(),false);
+});
+
+test('a missing voice file can be retried and a cancelled load stays silent', async t => {
+  const {speakGuide,stopGuide,guidePlaying} = await import('../js/audio.js?retry');
+  globalThis.window = {dispatchEvent(){},AudioContext:class {}};
+  t.after(()=>{delete globalThis.window;});
+  const request = t.mock.method(globalThis,'fetch',async () => new Response(null,{status:503}));
+  let failures = 0;
+  const failed = () => failures++;
+  const pending = speakGuide('stone',failed);
+  stopGuide();
+  await pending;
+  assert.equal(failures,0);
+  await speakGuide('stone',failed);
+  assert.equal(request.mock.callCount(),2);
+  assert.equal(failures,1);
+  assert.equal(guidePlaying(),false);
 });

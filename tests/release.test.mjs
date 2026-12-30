@@ -156,6 +156,7 @@ test('new features synchronize in both directions without losing independent off
   const a = diary();
   setPreference(a,'minutes',10);
   setPreference(a,'voice',true);
+  setPreference(a,'weather','rain');
   giveGift(a,'shell');
   a.morningNotes.push({id:'morning_a_1',text:'Заметка',dueAt:30,createdAt:10,updatedAt:10,done:false});
   await exchange(a);
@@ -163,6 +164,10 @@ test('new features synchronize in both directions without losing independent off
   assert.equal(preference(b,'minutes'),10);
   assert.equal(preference(b,'selected'),'shell');
   assert.equal(b.morningNotes[0].text,'Заметка');
+  assert.equal(preference(b,'weather'),'rain');
+  setPreference(b,'weather','snow');
+  setPreference(b,'largeText',true);
+  setPreference(a,'garden',false);
   setPreference(b,'sound','rain');
   setPreference(a,'reminder',true);
   Object.assign(b.morningNotes[0],{done:true,updatedAt:50});
@@ -170,6 +175,10 @@ test('new features synchronize in both directions without losing independent off
   const merged = await exchange(a);
   assert.equal(preference(merged,'sound'),'rain');
   assert.equal(preference(merged,'voice'),true);
+  assert.equal(preference(merged,'weather'),'snow');
+  assert.equal(preference(merged,'largeText'),true);
+  assert.equal(preference(merged,'garden'),false);
+  assert.equal(preference(await exchange(b),'garden'),false);
   assert.equal(preference(merged,'reminder'),true);
   assert.ok(merged.morningNotes[0].done);
   merged.morningNotes = [];

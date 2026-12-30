@@ -80,6 +80,7 @@ export function renderTangledThreadSvg(progress = 0) {
 
 export function icon(name, size = 20) {
   const paths = {
+    pencil: '<path d="m5 15 12-12q2-2 4 2L9 18l-5 2zM15 6l3 3M12 21h9"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 14h2m4 0h2m-8 3h2"/>',
     gift: '<rect x="3" y="8" width="18" height="5" rx="1"/><path d="M5 13v8h14v-8m-7-5v13M12 8Q4 8 6 4T12 8Q20 8 18 4T12 8"/>',
     heart: '<path d="M12 21C9 17 2 14 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 6-7 9-10 13Z"/>',
